@@ -560,7 +560,7 @@ export class OrbitalScene {
   }
 
   private createStarfield(): THREE.Points {
-    const count = 3200;
+    const count = 4800;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
@@ -583,19 +583,19 @@ export class OrbitalScene {
       positions[i * 3 + 1] = rad * Math.cos(phi);
       positions[i * 3 + 2] = rad * Math.sin(phi) * Math.sin(theta);
 
-      const mag = Math.pow(next(), 2.2);
-      const b = 0.38 + mag * 0.62;
-      sizes[i] = 1.6 + mag * 3.4;
+      const mag = Math.pow(next(), 1.9);
+      const b = 0.62 + mag * 0.88;
+      sizes[i] = 1.8 + mag * 3.8;
 
       const tint = next();
       if (tint < 0.25) {
-        colors[i * 3] = b * 0.85;
+        colors[i * 3] = b * 0.82;
         colors[i * 3 + 1] = b * 0.92;
         colors[i * 3 + 2] = b;
       } else if (tint < 0.55) {
         colors[i * 3] = b;
         colors[i * 3 + 1] = b * 0.88;
-        colors[i * 3 + 2] = b * 0.72;
+        colors[i * 3 + 2] = b * 0.7;
       } else {
         colors[i * 3] = b;
         colors[i * 3 + 1] = b;
@@ -608,15 +608,21 @@ export class OrbitalScene {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
 
+    const pixelRatio = this.renderer.getPixelRatio();
     const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uPixelRatio: { value: pixelRatio },
+      },
       vertexShader: `
+        uniform float uPixelRatio;
         attribute float aSize;
         attribute vec3 color;
         varying vec3 vColor;
         void main() {
           vColor = color;
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * (280.0 / max(1.0, -mvPos.z));
+          float rawSize = aSize * uPixelRatio * (540.0 / max(220.0, -mvPos.z));
+          gl_PointSize = clamp(rawSize, 1.5 * uPixelRatio, 7.5 * uPixelRatio);
           gl_Position = projectionMatrix * mvPos;
         }
       `,
@@ -625,8 +631,8 @@ export class OrbitalScene {
         void main() {
           float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
           if (d > 1.0) discard;
-          float core = exp(-d * d * 4.5);
-          float halo = (1.0 - d) * 0.35;
+          float core = exp(-d * d * 3.6);
+          float halo = (1.0 - d) * 0.52;
           float alpha = clamp(core + halo, 0.0, 1.0);
           gl_FragColor = vec4(vColor * alpha, alpha);
         }

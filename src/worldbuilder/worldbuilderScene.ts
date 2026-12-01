@@ -221,11 +221,12 @@ export class WorldbuilderScene {
   }
 
   private buildStarfield(): THREE.Points {
-    const count = 2400;
+    const count = 4200;
     const pos = new Float32Array(count * 3);
     const col = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
     const palette = [
-      new THREE.Color(0xe2e8f0),
+      new THREE.Color(0xf1f5f9),
       new THREE.Color(0x93c5fd),
       new THREE.Color(0xfde68a),
       new THREE.Color(0xfdba74),
@@ -233,12 +234,16 @@ export class WorldbuilderScene {
     for (let i = 0; i < count; i++) {
       const r = 1400 + Math.random() * 2600;
       const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
+      const bandBias = i < count * 0.38 ? (Math.random() - 0.5) * 0.45 : Math.acos(2 * Math.random() - 1) - Math.PI / 2;
+      const phi = Math.PI / 2 + bandBias;
       pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       pos[i * 3 + 1] = r * Math.cos(phi);
       pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+      const mag = Math.pow(Math.random(), 1.9);
+      const lum = 0.62 + mag * 0.88;
+      sizes[i] = 1.6 + mag * 3.4;
       const c = palette[i % palette.length];
-      const lum = 0.55 + Math.random() * 0.45;
       col[i * 3] = c.r * lum;
       col[i * 3 + 1] = c.g * lum;
       col[i * 3 + 2] = c.b * lum;
@@ -246,7 +251,38 @@ export class WorldbuilderScene {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    return new THREE.Points(geo, new THREE.PointsMaterial({ size: 1.65, sizeAttenuation: false, vertexColors: true }));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    const pixelRatio = this.renderer.getPixelRatio();
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uPixelRatio: { value: pixelRatio } },
+      vertexShader: `
+        uniform float uPixelRatio;
+        attribute float aSize;
+        attribute vec3 color;
+        varying vec3 vColor;
+        void main() {
+          vColor = color;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp(aSize * uPixelRatio, 1.6 * uPixelRatio, 7.0 * uPixelRatio);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        void main() {
+          float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
+          if (d > 1.0) discard;
+          float core = exp(-d * d * 3.6);
+          float halo = (1.0 - d) * 0.5;
+          float alpha = clamp(core + halo, 0.0, 1.0);
+          gl_FragColor = vec4(vColor * alpha, alpha);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    return new THREE.Points(geo, mat);
   }
 
   public mount(): void {
