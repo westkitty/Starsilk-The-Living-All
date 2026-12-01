@@ -49,6 +49,10 @@ import {
   InterfaceController,
   type InterfaceStateSnapshot,
 } from '../cartographer/interfaceController';
+import {
+  makeDraggableSurface,
+  type DraggableSurfaceHandle,
+} from '../cartographer/draggableSurface';
 
 export interface EditorCallbacks {
   onSelectSystem: (systemId: string) => void;
@@ -111,6 +115,7 @@ export class WorldbuilderEditorOverlay {
   private ledger = new DestructionLedger();
   private audio = new StarsilkAudioSynth();
   private lastForkDiffSummary = '';
+  private draggableHandles: DraggableSurfaceHandle[] = [];
 
   constructor(
     hostEl: HTMLElement,
@@ -147,12 +152,14 @@ export class WorldbuilderEditorOverlay {
       'display:none;position:fixed;top:10%;left:50%;transform:translateX(-50%);width:min(640px,94vw);max-height:78vh;overflow-y:auto;background:rgba(7,10,18,0.96);border:1px solid #38bdf8;border-radius:8px;padding:14px;pointer-events:auto;box-shadow:0 24px 60px rgba(0,0,0,0.85);font-size:12px;';
 
     this.paletteEl = document.createElement('div');
+    this.paletteEl.id = 'wb-palette';
     this.paletteEl.style.cssText =
       'display:none;position:fixed;top:14%;left:50%;transform:translateX(-50%);width:min(540px,92vw);background:rgba(10,14,22,0.96);border:1px solid #38bdf8;border-radius:8px;padding:12px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.7);';
 
     this.editPanelEl = document.createElement('div');
+    this.editPanelEl.id = 'wb-edit-panel';
     this.editPanelEl.style.cssText =
-      'display:none;position:fixed;top:12px;right:12px;bottom:12px;width:360px;background:rgba(10,14,22,0.94);border:1px solid #1e293b;border-radius:8px;padding:12px;pointer-events:auto;overflow-y:auto;flex-direction:column;gap:10px;font-size:12px;';
+      'display:none;position:fixed;top:12px;right:12px;bottom:12px;width:360px;max-width:calc(100vw - 24px);background:rgba(10,14,22,0.94);border:1px solid #1e293b;border-radius:8px;padding:12px;pointer-events:auto;overflow-y:auto;flex-direction:column;gap:10px;font-size:12px;';
 
     this.mapPopoverEl = document.createElement('div');
     this.mapPopoverEl.id = 'wb-map-popover';
@@ -212,10 +219,48 @@ export class WorldbuilderEditorOverlay {
     );
     hostEl.appendChild(this.container);
     this.registerCartographerCommands();
+    this.draggableHandles = [
+      makeDraggableSurface(this.showHudBtn, { storageKey: 'show_hud', ignoreInteractive: false }),
+      makeDraggableSurface(this.floatingBarEl, { storageKey: 'floating_bar', ignoreInteractive: true }),
+      makeDraggableSurface(this.mapPopoverEl, { storageKey: 'map_popover', ignoreInteractive: true }),
+      makeDraggableSurface(this.editPanelEl, { storageKey: 'studio_panel', ignoreInteractive: true }),
+      makeDraggableSurface(this.paletteEl, { storageKey: 'tools_palette', ignoreInteractive: true }),
+      makeDraggableSurface(this.atlasModalEl, { storageKey: 'atlas_modal', ignoreInteractive: true }),
+      makeDraggableSurface(this.secondaryViewportEl, { storageKey: 'secondary_view', ignoreInteractive: true }),
+      makeDraggableSurface(this.starKnifeEl, { storageKey: 'star_knife', ignoreInteractive: true }),
+    ];
     this.showHudBtn.addEventListener('click', () => this.interfaceController.showHud());
     this.interfaceController.subscribe((snap) => this.applyInterfaceState(snap));
     this.applyInterfaceState(this.interfaceController.getState());
+    const onFsChange = () => {
+      this.draggableHandles.forEach((h) => h.clampToViewport());
+      if (this.isFloatingBarOpen) this.renderFloatingBar();
+      if (this.isPaletteOpen) this.renderPalette();
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
     this.bindGlobalKeys();
+  }
+
+  private isFullscreenActive(): boolean {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+  }
+
+  private async toggleFullscreen(): Promise<void> {
+    try {
+      if (this.isFullscreenActive()) {
+        const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } else {
+        const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+        if (root.requestFullscreen) await root.requestFullscreen();
+        else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+      }
+    } catch {
+      this.showToast('Fullscreen unavailable in this browser context');
+    }
   }
 
   private setElementActive(el: HTMLElement, visible: boolean, displayMode: 'flex' | 'block' | 'inline-flex' = 'flex'): void {
@@ -286,6 +331,8 @@ export class WorldbuilderEditorOverlay {
     if (!inWorkspace) {
       this.aspectFrameEl.style.display = 'none';
       this.callbacks.onCloseAllUi();
+    } else {
+      this.draggableHandles.forEach((h) => h.clampToViewport());
     }
   }
 
@@ -310,6 +357,9 @@ export class WorldbuilderEditorOverlay {
       } else if (key === 'm' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         this.setAtlasOpen(!this.isAtlasOpen);
+      } else if (key === 'f' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        void this.toggleFullscreen();
       } else if (e.shiftKey && key === 'x') {
         e.preventDefault();
         this.openStarKnifePrompt(this.activeSystem.stars[0]?.id || 'star_primary');
@@ -641,12 +691,14 @@ export class WorldbuilderEditorOverlay {
       : wb?.getPlayback() || { playing: true, speed: 1, simTime: 0 };
 
     this.floatingBarEl.innerHTML = `
+      <span class="hud-drag-grip" title="Drag to move HUD" aria-label="Drag HUD">⋮⋮</span>
       <button id="fb-play" class="fb-b" type="button">${pb.playing ? 'Pause' : 'Play'}</button>
       <button id="fb-maps" class="fb-b" type="button">Maps</button>
       <button id="fb-overview" class="fb-b" type="button">Overview</button>
       ${isCanon ? '<button id="fb-telemetry" class="fb-b" type="button">Telemetry</button>' : ''}
       <button id="fb-edit" class="fb-b" type="button">Studio</button>
       <button id="fb-tools" class="fb-b" type="button">Tools</button>
+      <button id="fb-fullscreen" class="fb-b" type="button">${this.isFullscreenActive() ? 'Exit Full' : 'Fullscreen'}</button>
       <button id="fb-menu" class="fb-b" type="button">Menu</button>
       <button id="fb-hide" class="fb-b" type="button">Hide HUD</button>
     `;
@@ -685,6 +737,9 @@ export class WorldbuilderEditorOverlay {
     this.floatingBarEl.querySelector('#fb-tools')?.addEventListener('click', () => {
       this.interfaceController.openTool('palette');
     });
+    this.floatingBarEl.querySelector('#fb-fullscreen')?.addEventListener('click', () => {
+      void this.toggleFullscreen();
+    });
     this.floatingBarEl.querySelector('#fb-menu')?.addEventListener('click', () => {
       this.callbacks.onReturnToMenu?.();
     });
@@ -697,7 +752,10 @@ export class WorldbuilderEditorOverlay {
     const systems = this.store.list();
     this.paletteEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <strong style="letter-spacing:0.08em;color:#7dd3fc;">STARSILK: THE LIVING ALL — COMMAND PALETTE</strong>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="hud-drag-grip" title="Drag to move" aria-label="Drag Tools">⋮⋮</span>
+          <strong style="letter-spacing:0.08em;color:#7dd3fc;">STARSILK: THE LIVING ALL — COMMAND PALETTE</strong>
+        </div>
         <button id="wb-pal-close" type="button" style="background:#111827;color:#cbd5e1;border:1px solid #334155;border-radius:4px;padding:2px 8px;cursor:pointer;">Esc</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
@@ -711,6 +769,8 @@ export class WorldbuilderEditorOverlay {
         <button id="wb-cmd-sound" type="button" class="wb-btn">${this.audio.enabled ? 'Sound: ON' : 'Sound: OFF'}</button>
         <button id="wb-cmd-hud" type="button" class="wb-btn">Telemetry</button>
         <a href="./draxis.html" class="wb-btn" style="text-decoration:none;">DRAXIS (65)</a>
+        <button id="wb-cmd-fullscreen" type="button" class="wb-btn">${this.isFullscreenActive() ? 'Exit Fullscreen' : 'Fullscreen (F)'}</button>
+        <button id="wb-cmd-reset-layout" type="button" class="wb-btn">Reset HUD Layout</button>
         <button id="wb-cmd-png" type="button" class="wb-btn">Capture PNG</button>
       </div>
       <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">Switch Star System / Showcase Location:</div>
@@ -752,6 +812,13 @@ export class WorldbuilderEditorOverlay {
       this.renderPalette();
     });
     this.paletteEl.querySelector('#wb-cmd-hud')?.addEventListener('click', () => this.interfaceController.openTool('telemetry'));
+    this.paletteEl.querySelector('#wb-cmd-fullscreen')?.addEventListener('click', () => {
+      void this.toggleFullscreen();
+    });
+    this.paletteEl.querySelector('#wb-cmd-reset-layout')?.addEventListener('click', () => {
+      this.draggableHandles.forEach((h) => h.resetPosition());
+      this.showToast('HUD positions reset to defaults');
+    });
     this.paletteEl.querySelector('#wb-cmd-png')?.addEventListener('click', () => {
       this.interfaceController.closeTool('palette');
       this.getWbScene()?.capturePng();
@@ -776,7 +843,10 @@ export class WorldbuilderEditorOverlay {
 
     this.editPanelEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong style="color:#7dd3fc;letter-spacing:0.06em;">THE LIVING ALL — STUDIO</strong>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <span class="hud-drag-grip" title="Drag to move" aria-label="Drag Studio">⋮⋮</span>
+          <strong style="color:#7dd3fc;letter-spacing:0.06em;">THE LIVING ALL — STUDIO</strong>
+        </div>
         <div style="display:flex;gap:4px;">
           <button id="wb-undo" class="wb-b" ${this.undoStack.canUndo() ? '' : 'disabled'}>Undo</button>
           <button id="wb-redo" class="wb-b" ${this.undoStack.canRedo() ? '' : 'disabled'}>Redo</button>

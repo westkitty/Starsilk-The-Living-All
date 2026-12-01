@@ -28,5 +28,5 @@
 1. **PURE OBSERVATION IS THE DEFAULT.** Every ordinary workspace entry starts in `mode = 'hidden'`.
 2. **THE SELECTED MINIMALIST INTERFACE (`#wb-floating-bar`) IS THE ONLY ORDINARY-WORKSPACE HUD.**
 3. **ALL PERSISTENT INTERFACE CHROME REMAINS HIDDEN UNTIL DELIBERATELY INVOKED.**
-4. **EXACTLY ONE BOTTOM-CENTERED `Show HUD` CONTROL (`#starsilk-show-hud`) REMAINS VISIBLE DURING PURE OBSERVATION.**
+4. **EXACTLY ONE TOP-RIGHT `Show HUD` CONTROL (`#starsilk-show-hud`) REMAINS VISIBLE DURING PURE OBSERVATION, AND ALL HUD SURFACES ARE DRAGGABLE/POSITIONABLE WITH VIEWPORT CLAMPING AND PERSISTENCE (`src/cartographer/draggableSurface.ts`), PLUS A FULLSCREEN TOGGLE (`F` / `#fb-fullscreen`).**
 5. **NO FEATURE MAY INTRODUCE A COMPETING PERSISTENT HUD, MAP BAR, COMMAND DOCK, OR RECOVERY BUTTON.** Future capabilities must integrate into `#wb-floating-bar`, `#wb-map-popover`, `#wb-overlay-root` contextual tools, or explicit specialist entry points (`draxis.html`).

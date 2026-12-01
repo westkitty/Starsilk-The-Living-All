@@ -841,9 +841,11 @@ input[type='range'] {
 #starsilk-show-hud {
   display: none;
   position: fixed;
-  bottom: max(14px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  bottom: auto;
+  left: auto;
+  transform: none;
   z-index: 48;
   min-height: 48px;
   min-width: 112px;
@@ -861,7 +863,10 @@ input[type='range'] {
   font-weight: 600;
   letter-spacing: 0.04em;
   pointer-events: auto;
-  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
 }
 
 body[data-ui-foreground="workspace"][data-ui-mode="hidden"] #starsilk-show-hud {
@@ -872,10 +877,39 @@ body[data-ui-foreground="workspace"][data-ui-mode="hidden"] #starsilk-show-hud {
   max-width: calc(100vw - 24px);
   flex-wrap: wrap;
   justify-content: center;
-  bottom: max(14px, env(safe-area-inset-bottom)) !important;
+  bottom: max(14px, env(safe-area-inset-bottom));
   z-index: 45;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+}
+
+[data-draggable="true"].is-dragging,
+[data-draggable="true"].is-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+.hud-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 36px;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: #7dd3fc;
+  opacity: 0.8;
+  font-size: 13px;
+  letter-spacing: 1px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hud-drag-grip:hover {
+  opacity: 1;
+  background: rgba(56, 189, 248, 0.14);
 }
 
 #wb-context-menu {

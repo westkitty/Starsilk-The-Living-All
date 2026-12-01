@@ -111,8 +111,9 @@
 
 ### Consolidated Interface Ownership
 - **Authoritative State Owner**: `InterfaceController` (`src/cartographer/interfaceController.ts`) — `foreground: menu | workspace`, `mode: hidden | minimal | contextual_tool | required_modal`.
-- **Single Recovery Control**: `#starsilk-show-hud` (`Show HUD`, bottom-centered, visible ONLY in `workspace + hidden`).
-- **Authoritative Level 1 Minimalist HUD**: `#wb-floating-bar` (`Play/Pause`, `Maps`, `Overview`, `Telemetry` on canon, `Studio`, `Tools`, `Menu`, `Hide HUD`).
+- **Single Recovery Control**: `#starsilk-show-hud` (`Show HUD`, top-right by default, draggable & persisted, visible ONLY in `workspace + hidden`).
+- **Authoritative Level 1 Minimalist HUD**: `#wb-floating-bar` (draggable via `⋮⋮` grip; `Play/Pause`, `Maps`, `Overview`, `Telemetry` on canon, `Studio`, `Tools`, `Fullscreen`, `Menu`, `Hide HUD`).
+- **Draggable HUD & Fullscreen**: `makeDraggableSurface` (`src/cartographer/draggableSurface.ts`) enables pointer/touch/stylus dragging across `#starsilk-show-hud`, `#wb-floating-bar`, `#wb-map-popover`, `#wb-edit-panel`, `#wb-palette`, `#wb-atlas-modal`, `#wb-secondary-viewport`, `#wb-starknife-modal`, and Fallenstar Telemetry panels with `Reset HUD Layout` in Tools and `Fullscreen` (`F` / `#fb-fullscreen`).
 - **Retired Legacy Chrome**: `#btn-show-hud` (from `src/ui/hud.ts`), `#wb-map-bar`, `#wb-command-dock`, `#wb-obs-recover` (from `src/worldbuilder/editorOverlay.ts`), duplicate `H` listener (from `src/main.ts`).
 - **Level 2 Contextual Tools** (`inert` + `aria-hidden="true"` when closed, restoring exact prior `hidden`/`minimal` mode on close): `studio`, `palette` (`Tools`), `maps` (`Map Library`), `atlas`, `telemetry` (Fallenstar `HudController`), `emergency_2d`, `secondary_view`, `crosshair`.
 - **Level 3 Required Modals**: `star_knife`.

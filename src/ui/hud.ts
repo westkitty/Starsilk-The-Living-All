@@ -7,6 +7,7 @@ import {
   getAssetsForStrain,
   getLibraryOnlyAssets,
 } from '../scene/drakkenRegistry';
+import { makeDraggableSurface } from '../cartographer/draggableSurface';
 
 export interface HudCallbacks {
   onTogglePlay: () => void;
@@ -121,6 +122,17 @@ export class HudController {
     this.root = container;
     this.callbacks = callbacks;
     this.renderShell();
+    const header = this.root.querySelector('.hud-header') as HTMLElement | null;
+    const dock = this.root.querySelector('.hud-dock') as HTMLElement | null;
+    if (header) {
+      makeDraggableSurface(header, { storageKey: 'fallenstar_header', ignoreInteractive: true });
+    }
+    if (this.telemetryPanel) {
+      makeDraggableSurface(this.telemetryPanel, { storageKey: 'fallenstar_telemetry', ignoreInteractive: true });
+    }
+    if (dock) {
+      makeDraggableSurface(dock, { storageKey: 'fallenstar_dock', ignoreInteractive: true });
+    }
   }
 
   private renderShell(): void {
