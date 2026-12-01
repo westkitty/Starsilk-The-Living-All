@@ -13,6 +13,7 @@ import {
   type DraxisSemanticAnimation,
 } from './draxisRegistry';
 import { DraxisAnimator } from './draxisAnimator';
+import type { AnimationLodTier } from '../cartographer/entityArticulation';
 import {
   DRAXIS_SCALE_PRESETS,
   computeEffectiveCreatureScale,
@@ -613,17 +614,24 @@ class DraxisLabApp {
   private renderBottomBar(): void {
     const bar = this.rootEl.querySelector('#dx-bottom-bar') as HTMLElement;
     const anim = this.primaryAnimator.state;
+    const cap = this.primaryAnimator.getRigCapabilityReport();
     const sems: DraxisSemanticAnimation[] = ['idle', 'transit', 'turn', 'approach', 'prepare', 'action', 'recovery', 'disengage'];
 
     bar.innerHTML = `
       <button id="dx-play" class="dx-btn">${anim.playing ? 'Pause' : 'Play'}</button>
       <button id="dx-restart" class="dx-btn">Restart</button>
+      <button id="dx-rest" class="dx-btn" title="${cap.knownLimitations[0] || cap.animationSource}">Rest Pose</button>
       <select id="dx-semantic" class="dx-select" style="width:auto;">
         ${sems.map((s) => `<option value="${s}" ${anim.semantic === s ? 'selected' : ''}>Anim: ${s}</option>`).join('')}
       </select>
       <input id="dx-scrub" type="range" min="0" max="100" value="${Math.round((anim.time / anim.duration) * 100)}" style="width:90px;" title="Timeline Scrub"/>
       <select id="dx-speed" class="dx-select" style="width:auto;">
         ${[0.25, 0.5, 1, 2].map((sp) => `<option value="${sp}" ${anim.speed === sp ? 'selected' : ''}>${sp}x</option>`).join('')}
+      </select>
+      <select id="dx-lod" class="dx-select" style="width:auto;" title="Rig: ${cap.animationSource} · ${cap.articulatedNodeCount} nodes">
+        <option value="high_fidelity" ${cap.lodTier === 'high_fidelity' ? 'selected' : ''}>LOD: High</option>
+        <option value="balanced" ${cap.lodTier === 'balanced' ? 'selected' : ''}>LOD: Balanced</option>
+        <option value="low_resource" ${cap.lodTier === 'low_resource' ? 'selected' : ''}>LOD: Low</option>
       </select>
       <button id="dx-turn" class="dx-btn ${this.turntable ? 'active' : ''}">Turntable</button>
       <button id="dx-ortho" class="dx-btn ${this.useOrtho ? 'active' : ''}">${this.useOrtho ? 'Ortho' : 'Persp'}</button>
@@ -637,6 +645,11 @@ class DraxisLabApp {
       this.renderBottomBar();
     });
     bar.querySelector('#dx-restart')?.addEventListener('click', () => this.primaryAnimator.restart());
+    bar.querySelector('#dx-rest')?.addEventListener('click', () => {
+      this.primaryAnimator.setPlaying(false);
+      this.primaryAnimator.resetToRestPose();
+      this.renderBottomBar();
+    });
     bar.querySelector('#dx-semantic')?.addEventListener('change', (e) => {
       this.primaryAnimator.selectSemantic((e.target as HTMLSelectElement).value as DraxisSemanticAnimation);
     });
@@ -646,6 +659,9 @@ class DraxisLabApp {
     });
     bar.querySelector('#dx-speed')?.addEventListener('change', (e) => {
       this.primaryAnimator.setSpeed(Number((e.target as HTMLSelectElement).value));
+    });
+    bar.querySelector('#dx-lod')?.addEventListener('change', (e) => {
+      this.primaryAnimator.setAnimationLod((e.target as HTMLSelectElement).value as AnimationLodTier);
     });
     bar.querySelector('#dx-turn')?.addEventListener('click', () => {
       this.turntable = !this.turntable;

@@ -1,4 +1,5 @@
-import { DRAXIS_REGISTRY } from '../draxis/draxisRegistry';
+import { DRAXIS_REGISTRY, type DraxisSemanticAnimation } from '../draxis/draxisRegistry';
+import { ALL_SEMANTIC_STATES, type AnimationLodTier } from '../cartographer/entityArticulation';
 import type { StarSystemStore } from './starSystemStore';
 import { STAR_SYSTEM_TEMPLATES, type StarSystemTemplateId } from './starSystemTemplates';
 import { UndoRedoStack } from './commandStack';
@@ -850,6 +851,49 @@ export class WorldbuilderEditorOverlay {
           <button id="wb-dup-obj" class="wb-b">Duplicate</button>
           <button id="wb-del-obj" class="wb-b" style="border-color:#7f1d1d;color:#fecdd3;">Delete</button>
         </div>
+        ${(() => {
+          const entAnim = this.getWbScene()?.getEntityAnimator(selEnt.id) ?? null;
+          if (!entAnim) return '';
+          const cap = entAnim.getRigCapabilityReport();
+          const curSem = entAnim.getState();
+          const curLod = entAnim.getAnimationLod();
+          const scrubPct = Math.round(entAnim.getNormalizedTime() * 100);
+          return `
+          <div style="margin-top:6px;padding-top:6px;border-top:1px solid #1e293b;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span style="font-size:10px;font-weight:700;color:#38bdf8;letter-spacing:0.06em;text-transform:uppercase;">Living Articulation</span>
+              <span style="font-size:10px;color:#94a3b8;">${escapeHtml(cap.animationSource)} · ${cap.articulatedNodeCount} nodes</span>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;">
+              <button id="wb-anim-toggle" class="wb-b" type="button" style="min-height:36px;">${entAnim.getPlaying() ? 'Pause' : 'Play'}</button>
+              <button id="wb-anim-restart" class="wb-b" type="button" style="min-height:36px;">Restart</button>
+              <button id="wb-anim-rest" class="wb-b" type="button" style="min-height:36px;">Rest Pose</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+              <label>Behavior State
+                <select id="wb-anim-state" class="wb-in">
+                  ${ALL_SEMANTIC_STATES.map((s) => `<option value="${s}" ${s === curSem ? 'selected' : ''}>${s}</option>`).join('')}
+                </select>
+              </label>
+              <label>Anim LOD
+                <select id="wb-anim-lod" class="wb-in">
+                  <option value="high_fidelity" ${curLod === 'high_fidelity' ? 'selected' : ''}>High Fidelity</option>
+                  <option value="balanced" ${curLod === 'balanced' ? 'selected' : ''}>Balanced</option>
+                  <option value="low_resource" ${curLod === 'low_resource' ? 'selected' : ''}>Low Resource</option>
+                </select>
+              </label>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;align-items:center;">
+              <label>Speed (${entAnim.getSpeed().toFixed(2)}x)
+                <input id="wb-anim-speed" type="range" min="0.25" max="2.5" step="0.25" value="${entAnim.getSpeed()}" style="width:100%;" />
+              </label>
+              <label>Scrub (${scrubPct}%)
+                <input id="wb-anim-scrub" type="range" min="0" max="100" step="1" value="${scrubPct}" style="width:100%;" />
+              </label>
+            </div>
+            ${cap.knownLimitations[0] ? `<div style="font-size:10px;color:#94a3b8;line-height:1.35;">${escapeHtml(cap.knownLimitations[0])}</div>` : ''}
+          </div>`;
+        })()}
       </div>` : ''}
 
       <div class="wb-sec">
@@ -1827,6 +1871,59 @@ export class WorldbuilderEditorOverlay {
 
     ['#wb-ent-frame', '#wb-px', '#wb-py', '#wb-pz', '#wb-escale', '#wb-efx'].forEach((sel) => {
       el.querySelector(sel)?.addEventListener('change', updateEntityFromInputs);
+    });
+
+    el.querySelector('#wb-anim-toggle')?.addEventListener('click', () => {
+      const anim = this.selectedId ? this.getWbScene()?.getEntityAnimator(this.selectedId) : null;
+      if (!anim) return;
+      anim.setPlaying(!anim.getPlaying());
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#wb-anim-restart')?.addEventListener('click', () => {
+      const anim = this.selectedId ? this.getWbScene()?.getEntityAnimator(this.selectedId) : null;
+      if (!anim) return;
+      anim.restart();
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#wb-anim-rest')?.addEventListener('click', () => {
+      const anim = this.selectedId ? this.getWbScene()?.getEntityAnimator(this.selectedId) : null;
+      if (!anim) return;
+      anim.setPlaying(false);
+      anim.resetToRestPose();
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#wb-anim-state')?.addEventListener('change', (ev) => {
+      const sem = (ev.target as HTMLSelectElement).value as DraxisSemanticAnimation;
+      const anim = this.selectedId ? this.getWbScene()?.getEntityAnimator(this.selectedId) : null;
+      if (anim) anim.selectSemantic(sem);
+      const ent = this.activeSystem.entities.find((x) => x.id === this.selectedId);
+      if (ent) {
+        ent.animationState = sem;
+        this.callbacks.onSystemMutated(this.activeSystem);
+      }
+    });
+
+    el.querySelector('#wb-anim-lod')?.addEventListener('change', (ev) => {
+      const lod = (ev.target as HTMLSelectElement).value as AnimationLodTier;
+      const anim = this.selectedId ? this.getWbScene()?.getEntityAnimator(this.selectedId) : null;
+      if (anim) anim.setAnimationLod(lod);
+      this.getWbScene()?.setAnimationLod(lod);
+    });
+
+    el.querySelector('#wb-anim-speed')?.addEventListener('input', (ev) => {
+      const anim = this.selectedId ? this.getWbScene()?.getEntityAnimator(this.selectedId) : null;
+      if (!anim) return;
+      anim.setSpeed(Number((ev.target as HTMLInputElement).value) || 1);
+    });
+
+    el.querySelector('#wb-anim-scrub')?.addEventListener('input', (ev) => {
+      const anim = this.selectedId ? this.getWbScene()?.getEntityAnimator(this.selectedId) : null;
+      if (!anim) return;
+      anim.setPlaying(false);
+      anim.scrub((Number((ev.target as HTMLInputElement).value) || 0) / 100);
     });
 
     el.querySelector('#wb-dup-obj')?.addEventListener('click', () => {

@@ -91,6 +91,22 @@
 
 ---
 
+## 2D. Living Articulation (`A01–A27`) Acceptance Matrix
+
+| ID | Criterion | Status | Evidence |
+|---|---|---|---|
+| A01–A06 | Distinct topology-specific articulation (`serpentine_wyrm`, `vortex_column`, `winged_chorister`, `mineral_quadruped`, `orbital_titan`, `ring_serpent`, `gantry_leviathan`, `furnace_crucible`, `extrusion_engine`) with child sub-node hierarchy & zero spider-like anatomy | PASS | `src/draxis/draxisAnimator.ts`, `src/scene/drakkenAnimator.ts`, `tests/livingArticulation.test.ts` |
+| A07–A10 | Zero transform drift across 200 frames, exact `resetToRestPose()`, deterministic `scrub()`, authored `baseScale` preserved (fixes `furnace_crucible` `setScalar(1)` bug) & single-clip ownership in `DrakkenAnimator` | PASS | `src/draxis/draxisAnimator.ts`, `src/scene/drakkenAnimator.ts`, `tests/livingArticulation.test.ts` |
+| A11–A12 | 8 semantic states (`idle`, `transit`, `turn`, `approach`, `prepare`, `action`, `recovery`, `disengage`) with anticipation/action/recovery envelopes | PASS | `src/draxis/draxisAnimator.ts`, `src/cartographer/entityArticulation.ts` |
+| A13–A14 | Shardling hierarchical pivot rig (`pelvisPivot`, `torsoPivot`, `headPivot`, `haloPivot`, `cloakPivot`) with purposeful posture/attention/resonance and no invented anatomy | PASS | `src/worldbuilder/entityFactory.ts`, `src/cartographer/entityArticulation.ts`, `tests/livingArticulation.test.ts` |
+| A15 | Mechanical-only `SpacecraftMechanicalAnimator` (centrifuge rings, thruster intensity, beacons, inertial banking; zero organic wobble) | PASS | `src/cartographer/entityArticulation.ts`, `src/worldbuilder/entityFactory.ts`, `tests/livingArticulation.test.ts` |
+| A16 | External non-Drakken GLBs isolated via `neutral_external` profile (no creature wobble injected) | PASS | `src/worldbuilder/entityFactory.ts`, `src/draxis/draxisAnimator.ts`, `tests/livingArticulation.test.ts` |
+| A17–A21 | Worldbuilder `Entity Inspector` & DRAXIS Studio animation controls (Play/Pause, Restart, Rest Pose, Semantic State, Speed, Scrub, LOD, Rig Capability Report) | PASS | `src/worldbuilder/editorOverlay.ts`, `src/worldbuilder/worldbuilderScene.ts`, `src/draxis/main.ts` |
+| A22–A25 | Animation LOD tiers (`high_fidelity`, `balanced`, `low_resource`) synced with Render Profile + `RigCapabilityReport` honesty | PASS | `src/cartographer/entityArticulation.ts`, `src/worldbuilder/worldbuilderScene.ts`, `tests/livingArticulation.test.ts` |
+| A26–A27 | Physical device touch/thermal validation on Galaxy Tab S9 Ultra / Tab S6 / S21+ | NOT RUN | No physical Android hardware attached in headless environment |
+
+---
+
 ## 3. Manual Physical-Device Checklist (`M01–M18` — `NOT RUN` on Physical Hardware)
 
 Target hardware: Samsung Galaxy Tab S9 Ultra (S Pen), Samsung Galaxy Tab S6, Samsung Galaxy S21+, Desktop browser.

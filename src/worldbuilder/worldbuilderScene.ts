@@ -26,6 +26,7 @@ import { decodeBase64GlbToBlobUrl } from '../livingAll/assetPersistence';
 import type { LivingAllExtendedSystem, ZipGateConfig } from '../livingAll/locationTypes';
 import { LocationLoadCoordinator, type LocationLoadToken } from '../cartographer/locationTransaction';
 import { evaluateEllipticalOrbitPoint, sampleOrbitTrajectory } from '../cartographer/orbitalTruth';
+import type { AnimationLodTier, EntityAnimatorHandle } from '../cartographer/entityArticulation';
 
 interface BodyRuntime {
   cfg: CelestialBodyConfig;
@@ -86,6 +87,7 @@ export class WorldbuilderScene {
   private editMode = false;
   private selectedId: string | null = null;
   private renderProfile: LivingAllRenderProfileId = 'astronomical_realism';
+  private animationLod: AnimationLodTier = 'high_fidelity';
   private readonly loadCoordinator = new LocationLoadCoordinator();
 
   private onTransformCommitted?: (id: string, pos: [number, number, number], rotDeg: [number, number, number], scale: number) => void;
@@ -322,10 +324,32 @@ export class WorldbuilderScene {
   public setRenderProfile(profileId: LivingAllRenderProfileId): void {
     this.renderProfile = profileId;
     applyRenderProfile(profileId, this.renderer, this.scene, this.ambientLight);
+    const autoLod: AnimationLodTier =
+      profileId === 'low_resource'
+        ? 'low_resource'
+        : profileId === 'asset_inspection'
+        ? 'balanced'
+        : 'high_fidelity';
+    this.setAnimationLod(autoLod);
   }
 
   public getRenderProfile(): LivingAllRenderProfileId {
     return this.renderProfile;
+  }
+
+  public setAnimationLod(lod: AnimationLodTier): void {
+    this.animationLod = lod;
+    this.entities.forEach((ent) => {
+      ent.visual.animator?.setAnimationLod(lod);
+    });
+  }
+
+  public getAnimationLod(): AnimationLodTier {
+    return this.animationLod;
+  }
+
+  public getEntityAnimator(entityId: string): EntityAnimatorHandle | null {
+    return this.entities.get(entityId)?.visual.animator ?? null;
   }
 
   public setEditMode(enabled: boolean): void {
@@ -432,6 +456,7 @@ export class WorldbuilderScene {
     }
     visual.group.scale.setScalar(e.scale);
     visual.group.visible = e.visible;
+    visual.animator?.setAnimationLod(this.animationLod);
     const effect = new WorldbuilderCausalEffect(e.effectColor || '#38bdf8');
     this.scene.add(visual.group, effect.worldGroup);
     this.entities.set(e.id, { cfg: e, visual, effect });
@@ -694,6 +719,8 @@ export class WorldbuilderScene {
       },
       zipGates: this.zipGates.size,
       renderProfile: this.renderProfile,
+      animationLod: this.animationLod,
+      animatedEntityCount: Array.from(this.entities.values()).filter((e) => Boolean(e.visual.animator)).length,
       simTime: Number(this.simTime.toFixed(2)),
       stars: this.stars.size,
       bodies: this.bodies.size,

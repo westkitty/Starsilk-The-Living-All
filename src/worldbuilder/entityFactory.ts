@@ -2,11 +2,16 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { getDraxisEntry, type DraxisSemanticAnimation } from '../draxis/draxisRegistry';
 import { DraxisAnimator } from '../draxis/draxisAnimator';
+import {
+  ShardlingAnimator,
+  SpacecraftMechanicalAnimator,
+  type EntityAnimatorHandle,
+} from '../cartographer/entityArticulation';
 import type { SceneEntityConfig } from './types';
 
 export interface LoadedEntityVisual {
   group: THREE.Group;
-  animator: DraxisAnimator | null;
+  animator: EntityAnimatorHandle | null;
   dispose(): void;
 }
 
@@ -32,22 +37,46 @@ function buildShardlingRig(assetId: string): THREE.Group {
     side: THREE.DoubleSide,
   });
 
+  const pelvisPivot = new THREE.Group();
+  pelvisPivot.name = 'pelvisPivot';
+
+  const torsoPivot = new THREE.Group();
+  torsoPivot.name = 'torsoPivot';
   const torso = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), bodyMat);
   torso.scale.set(0.85, 1.45, 0.7);
+  torsoPivot.add(torso);
+
+  const cloakPivot = new THREE.Group();
+  cloakPivot.name = 'cloakPivot';
+  cloakPivot.position.y = -0.35;
   const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.65, 1.35, 6, 1, true), cloakMat);
-  cloak.position.y = -0.35;
+  cloakPivot.add(cloak);
+
+  const headPivot = new THREE.Group();
+  headPivot.name = 'headPivot';
+  headPivot.position.y = 0.85;
   const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 0), maskMat);
-  head.position.y = 0.85;
+  headPivot.add(head);
+
+  const haloPivot = new THREE.Group();
+  haloPivot.name = 'haloPivot';
+  haloPivot.position.y = 0.9;
   const halo = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.04, 6, 20), maskMat);
-  halo.position.y = 0.9;
   halo.rotation.x = Math.PI / 3;
-  g.add(torso, cloak, head, halo);
+  haloPivot.add(halo);
+
+  torsoPivot.add(cloakPivot, headPivot, haloPivot);
+  pelvisPivot.add(torsoPivot);
+  g.add(pelvisPivot);
   return g;
 }
 
-function buildModularCraft(assetId: string): THREE.Group {
+function buildModularCraft(assetId: string): {
+  group: THREE.Group;
+  isShardling: boolean;
+} {
   if (assetId.startsWith('char_shardling')) {
-    return buildShardlingRig(assetId);
+    return { group: buildShardlingRig(assetId), isShardling: true };
   }
   const g = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({
@@ -69,33 +98,43 @@ function buildModularCraft(assetId: string): THREE.Group {
   if (assetId.startsWith('orb_')) {
     // Orbital Defense Bastion / Transit Relay with docking ring + spine + beacons
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.16, 8, 28), hullMat);
+    ring.name = 'dockRing';
     ring.rotation.x = Math.PI / 2;
     const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 3.0, 8), trimMat);
+    spine.name = 'spine';
     const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), glowMat);
+    beacon.name = 'beacon';
     beacon.position.y = 1.65;
     g.add(ring, spine, beacon);
   } else if (assetId.startsWith('adm_')) {
     // Administration Military Frigate / Bastion Cruiser
     const hull = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.55, 3.2), hullMat);
+    hull.name = 'hull';
     const prow = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.2, 4), trimMat);
+    prow.name = 'prow';
     prow.rotation.x = Math.PI / 2;
     prow.position.z = 2.1;
     const wings = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 0.9), trimMat);
+    wings.name = 'wings';
     wings.position.z = -0.3;
     const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.32, 0.5, 8), glowMat);
+    engine.name = 'engine';
     engine.rotation.x = Math.PI / 2;
     engine.position.z = -1.75;
     g.add(hull, prow, wings, engine);
   } else {
     // Civilian Evac Liner / Bulk Freighter
     const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 2.8, 10), hullMat);
+    hull.name = 'hull';
     hull.rotation.x = Math.PI / 2;
     const pods = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.45, 1.3), trimMat);
+    pods.name = 'cargoPods';
     const drive = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), glowMat);
+    drive.name = 'driveThruster';
     drive.position.z = -1.55;
     g.add(hull, pods, drive);
   }
-  return g;
+  return { group: g, isShardling: false };
 }
 
 export async function loadWorldbuilderEntity(
@@ -105,7 +144,7 @@ export async function loadWorldbuilderEntity(
   const group = new THREE.Group();
   group.name = `ENTITY_${cfg.id}`;
 
-  let animator: DraxisAnimator | null = null;
+  let animator: EntityAnimatorHandle | null = null;
 
   if (cfg.kind === 'drakken' || externalGlbUrl) {
     const entry = getDraxisEntry(cfg.assetId);
@@ -121,11 +160,17 @@ export async function loadWorldbuilderEntity(
         gltf.scene.scale.setScalar(norm);
         group.add(gltf.scene);
 
-        animator = new DraxisAnimator(entry?.animationProfile || 'orbital_titan');
-        animator.bind(gltf.scene, gltf.animations);
+        // External non-Drakken GLBs receive neutral_external so they only play embedded clips
+        const profile =
+          cfg.kind === 'drakken'
+            ? entry?.animationProfile || 'orbital_titan'
+            : 'neutral_external';
+        const drxAnimator = new DraxisAnimator(profile);
+        drxAnimator.bind(gltf.scene, gltf.animations);
         if (cfg.animationState) {
-          animator.selectSemantic(cfg.animationState as DraxisSemanticAnimation);
+          drxAnimator.selectSemantic(cfg.animationState as DraxisSemanticAnimation);
         }
+        animator = drxAnimator;
       } catch {
         const fallback = new THREE.Mesh(
           new THREE.OctahedronGeometry(1.2, 1),
@@ -135,8 +180,14 @@ export async function loadWorldbuilderEntity(
       }
     }
   } else {
-    const craft = buildModularCraft(cfg.assetId);
+    const { group: craft, isShardling } = buildModularCraft(cfg.assetId);
     group.add(craft);
+    animator = isShardling
+      ? new ShardlingAnimator(craft)
+      : new SpacecraftMechanicalAnimator(craft);
+    if (cfg.animationState) {
+      animator.selectSemantic(cfg.animationState as DraxisSemanticAnimation);
+    }
   }
 
   return {
