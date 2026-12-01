@@ -1,4 +1,7 @@
 :root {
+  color-scheme: dark;
+  scrollbar-color: rgba(100, 116, 139, 0.48) rgba(6, 9, 15, 0.55);
+  scrollbar-width: thin;
   --bg-obsidian: #06070a;
   --panel-bg: rgba(9, 10, 14, 0.88);
   --panel-border: rgba(255, 255, 255, 0.11);
@@ -1650,4 +1653,66 @@ body.threshold-reduced-motion *::after {
   .th-sec-btn {
     flex: 1 1 calc(50% - 4px);
   }
+}
+
+/* ==========================================================================
+   AAA VISUAL POLISH — Obsidian Observatory Glass & Tactile Feedback
+   ========================================================================== */
+
+#starsilk-show-hud,
+#wb-floating-bar,
+#observatory-dossier,
+#wb-palette,
+#wb-edit-panel,
+#wb-map-popover,
+#wb-atlas-modal,
+#wb-starknife-modal {
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+
+#starsilk-show-hud,
+.fb-b,
+.wb-b,
+.wb-btn,
+.wb-bar-btn,
+.obs-d-probe,
+.obs-d-close,
+.th-card,
+.th-sec-btn {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms ease,
+    box-shadow 140ms ease;
+}
+
+#starsilk-show-hud:hover,
+.fb-b:hover,
+.wb-b:hover,
+.wb-btn:hover,
+.wb-bar-btn:hover,
+.obs-d-probe:hover,
+.obs-d-close:hover {
+  border-color: rgba(125, 211, 252, 0.55) !important;
+  background-color: rgba(15, 23, 42, 0.94) !important;
+}
+
+.fb-b:active,
+.wb-b:active,
+.wb-btn:active,
+.wb-bar-btn:active,
+.obs-d-probe:active,
+.th-card:active,
+.th-sec-btn:active {
+  transform: scale(0.98);
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid rgba(125, 211, 252, 0.78);
+  outline-offset: 2px;
 }

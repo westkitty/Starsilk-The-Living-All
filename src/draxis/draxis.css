@@ -11,6 +11,12 @@
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+:root {
+  color-scheme: dark;
+  scrollbar-color: rgba(100, 116, 139, 0.48) rgba(6, 9, 15, 0.55);
+  scrollbar-width: thin;
+}
+
 * { box-sizing: border-box; }
 html, body, #draxis-app {
   margin: 0;

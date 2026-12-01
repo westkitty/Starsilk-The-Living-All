@@ -4,6 +4,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { createCinematicGradePass } from './cinematicGradePass';
 import { PLANET_RADIUS, RING_RADIUS, SEGMENT_COUNT } from '../sim/types';
 import { OrbitalConstructionEngine } from '../sim/engine';
 import { CameraMode, computeCameraTargetPose } from './cameraState';
@@ -33,6 +35,9 @@ export class OrbitalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass;
+  private readonly cinematicGradePass: ShaderPass;
+  private readonly starfieldMat!: THREE.ShaderMaterial;
+  private readonly orbitalDust: THREE.Points;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
@@ -122,11 +127,13 @@ export class OrbitalScene {
       }
     });
 
-    // Post-processing: Restrained HDR Bloom (only glints, star, city lights, lightning) + OutputPass
+    // Post-processing: Restrained HDR Bloom + Filmic Observatory Grade + OutputPass
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.24, 0.45, 0.96);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.56, 0.85);
     this.composer.addPass(this.bloomPass);
+    this.cinematicGradePass = createCinematicGradePass();
+    this.composer.addPass(this.cinematicGradePass);
     this.composer.addPass(new OutputPass());
 
     // Lighting: Crisp solar key light tracking Fallenstar Prime's orbit around The Unfallen Star
@@ -146,18 +153,18 @@ export class OrbitalScene {
     this.scene.add(this.starLight);
     this.scene.add(this.starLight.target);
 
-    const hemiLight = new THREE.HemisphereLight(0x88b4e8, 0x100c14, 0.03);
+    const hemiLight = new THREE.HemisphereLight(0x88b4e8, 0x160e1c, 0.09);
     this.scene.add(hemiLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x4c6b9c, 0.04);
+    this.rimLight = new THREE.DirectionalLight(0x6394e6, 0.42);
     this.rimLight.position.copy(SUN_DIR).multiplyScalar(-45);
     this.scene.add(this.rimLight);
     this.scene.add(this.rimLight.target);
 
-    const ambient = new THREE.AmbientLight(0x0c1018, 0.015);
+    const ambient = new THREE.AmbientLight(0x0c1018, 0.025);
     this.scene.add(ambient);
 
-    // Subtle Milky Way sky dome & circular starfield (The Unfallen Star sits at 0,0,0 inside SystemScene)
+    // Subtle Milky Way sky dome & scintillating starfield
     const skyGeo = new THREE.SphereGeometry(1600, 32, 24);
     const skyMat = new THREE.MeshBasicMaterial({
       map: createNebulaBackdropTexture(),
@@ -165,7 +172,11 @@ export class OrbitalScene {
       depthWrite: false,
     });
     this.scene.add(new THREE.Mesh(skyGeo, skyMat));
-    this.scene.add(this.createStarfield());
+    const starfield = this.createStarfield();
+    this.starfieldMat = starfield.material as THREE.ShaderMaterial;
+    this.scene.add(starfield);
+    this.orbitalDust = this.createOrbitalDustField();
+    this.primeSystemGroup.add(this.orbitalDust);
     this.scene.add(this.primeSystemGroup);
 
     // Live analytical Blood Ring filtered-light shadow mask
@@ -565,6 +576,7 @@ export class OrbitalScene {
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
+    const phases = new Float32Array(count);
 
     let s = 424242;
     const next = () => {
@@ -587,6 +599,7 @@ export class OrbitalScene {
       const mag = Math.pow(next(), 1.9);
       const b = 0.62 + mag * 0.88;
       sizes[i] = 1.8 + mag * 3.8;
+      phases[i] = next() * Math.PI * 2;
 
       const tint = next();
       if (tint < 0.25) {
@@ -608,19 +621,24 @@ export class OrbitalScene {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
 
     const pixelRatio = this.renderer.getPixelRatio();
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         uPixelRatio: { value: pixelRatio },
+        uTime: { value: 0 },
       },
       vertexShader: `
         uniform float uPixelRatio;
+        uniform float uTime;
         attribute float aSize;
+        attribute float aPhase;
         attribute vec3 color;
         varying vec3 vColor;
         void main() {
-          vColor = color;
+          float twinkle = 0.88 + 0.12 * sin(uTime * 1.15 + aPhase);
+          vColor = color * twinkle;
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
           float rawSize = aSize * uPixelRatio * (540.0 / max(220.0, -mvPos.z));
           gl_PointSize = clamp(rawSize, 1.5 * uPixelRatio, 7.5 * uPixelRatio);
@@ -639,6 +657,41 @@ export class OrbitalScene {
         }
       `,
       transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    return new THREE.Points(geo, mat);
+  }
+
+  private createOrbitalDustField(): THREE.Points {
+    let seed = 918273;
+    const next = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const count = 420;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const angle = next() * Math.PI * 2;
+      const r = 13.5 + next() * 24.0;
+      const y = (next() - 0.5) * 6.5;
+      positions[i * 3] = Math.cos(angle) * r;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = Math.sin(angle) * r;
+      const warm = next();
+      colors[i * 3] = 0.55 + warm * 0.35;
+      colors[i * 3 + 1] = 0.45 + warm * 0.25;
+      colors[i * 3 + 2] = 0.65 - warm * 0.25;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.16,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.38,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -741,6 +794,11 @@ export class OrbitalScene {
     this.cloudShadowMesh.rotation.y = engine.timeElapsed * 0.012 - 0.022;
     this.cirrusMesh.rotation.y = engine.timeElapsed * 0.017;
     this.lightningMat.uniforms.uTime.value = engine.timeElapsed;
+    this.starfieldMat.uniforms.uTime.value = engine.timeElapsed;
+    this.orbitalDust.rotation.y = engine.timeElapsed * 0.018;
+    const closureRatio = engine.getCompletionStatus().meanCoverage;
+    this.cinematicGradePass.uniforms.uTime.value = engine.timeElapsed;
+    this.cinematicGradePass.uniforms.uDread.value = closureRatio;
 
     // Update live analytical Blood Ring shadow mask
     for (let i = 0; i < SEGMENT_COUNT; i++) {

@@ -5,6 +5,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { createCinematicGradePass } from '../scene/cinematicGradePass';
 import { createNebulaBackdropTexture } from '../scene/textures';
 import { prefersReducedMotion } from '../livingAll/soundAndLedger';
 import type {
@@ -75,6 +77,7 @@ export class WorldbuilderScene {
   private ambientLight = new THREE.AmbientLight(0x334155, 0.55);
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
+  private cinematicGradePass: ShaderPass;
   private envRenderTarget: THREE.WebGLRenderTarget;
   private nebulaDome: THREE.Mesh;
   private authoringGroup = new THREE.Group();
@@ -165,8 +168,10 @@ export class WorldbuilderScene {
     const initH = Math.max(1, hostEl.clientHeight || window.innerHeight);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.38, 0.52, 0.86);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.54, 0.85);
     this.composer.addPass(this.bloomPass);
+    this.cinematicGradePass = createCinematicGradePass();
+    this.composer.addPass(this.cinematicGradePass);
     this.composer.addPass(new OutputPass());
 
     this.authoringGroup.add(this.gridHelper);
@@ -336,7 +341,7 @@ export class WorldbuilderScene {
   public resize(): void {
     const w = this.hostEl.clientWidth || window.innerWidth;
     const h = Math.max(1, this.hostEl.clientHeight || window.innerHeight);
-    this.renderer.setSize(w, h, false);
+    this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
     this.camera.aspect = w / h;
@@ -750,6 +755,7 @@ export class WorldbuilderScene {
     if (this.renderProfile === 'low_resource') {
       this.renderer.render(this.scene, this.camera);
     } else {
+      this.cinematicGradePass.uniforms.uTime.value = this.simTime;
       this.composer.render();
     }
 
