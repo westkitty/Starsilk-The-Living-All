@@ -132,6 +132,9 @@ export class WorldbuilderController {
       this.wbScene.setOnEntitySpawned((entityId) => {
         this.editor.notifyEntitySpawned(entityId);
       });
+      this.wbScene.setOnClearSelection(() => {
+        this.editor.clearSelection();
+      });
     }
     this.wbScene.mount();
     this.wbScene.setEditMode(this.editor.getIsEditOpen());

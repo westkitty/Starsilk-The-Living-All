@@ -69,6 +69,10 @@ const scene = new OrbitalScene(canvasHost, {
     cameraMode = 'track_drakken';
     scene.setTrackedTarget({ kind: 'spacecraft', id: unitId });
   },
+  onClearSelection: () => {
+    selectedPacketId = null;
+    cameraMode = 'system';
+  },
 });
 
 scene.setCameraMode('system');
@@ -336,6 +340,7 @@ requestAnimationFrame(animate);
     cameraMode = mode;
     scene.setCameraMode(mode);
   },
+  isFreeExplore: () => scene.isFreeExplore(),
   step: (dt: number) => engine.step(dt),
   getState: () => ({
     timeElapsed: engine.timeElapsed,

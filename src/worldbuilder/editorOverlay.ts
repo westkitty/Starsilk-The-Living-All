@@ -139,27 +139,27 @@ export class WorldbuilderEditorOverlay {
     this.floatingBarEl = document.createElement('div');
     this.floatingBarEl.id = 'wb-floating-bar';
     this.floatingBarEl.style.cssText =
-      'display:none;position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:rgba(9,13,22,0.92);border:1px solid #334155;border-radius:999px;padding:6px 14px;gap:8px;align-items:center;pointer-events:auto;box-shadow:0 12px 32px rgba(0,0,0,0.65);font-size:12px;';
+      'display:none;background:rgba(9,13,22,0.92);border:1px solid #334155;border-radius:999px;padding:6px 14px;gap:8px;align-items:center;pointer-events:auto;box-shadow:0 12px 32px rgba(0,0,0,0.65);font-size:12px;';
 
     this.starKnifeEl = document.createElement('div');
     this.starKnifeEl.id = 'wb-starknife-modal';
     this.starKnifeEl.style.cssText =
-      'display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(360px,90vw);background:rgba(12,10,16,0.96);border:1px solid #38bdf8;border-radius:8px;padding:14px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.8);';
+      'display:none;width:min(360px,90vw);background:rgba(12,10,16,0.96);border:1px solid #38bdf8;border-radius:8px;padding:14px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.8);';
 
     this.atlasModalEl = document.createElement('div');
     this.atlasModalEl.id = 'wb-atlas-modal';
     this.atlasModalEl.style.cssText =
-      'display:none;position:fixed;top:10%;left:50%;transform:translateX(-50%);width:min(640px,94vw);max-height:78vh;overflow-y:auto;background:rgba(7,10,18,0.96);border:1px solid #38bdf8;border-radius:8px;padding:14px;pointer-events:auto;box-shadow:0 24px 60px rgba(0,0,0,0.85);font-size:12px;';
+      'display:none;width:min(640px,94vw);max-height:78vh;overflow-y:auto;background:rgba(7,10,18,0.96);border:1px solid #38bdf8;border-radius:8px;padding:14px;pointer-events:auto;box-shadow:0 24px 60px rgba(0,0,0,0.85);font-size:12px;';
 
     this.paletteEl = document.createElement('div');
     this.paletteEl.id = 'wb-palette';
     this.paletteEl.style.cssText =
-      'display:none;position:fixed;top:14%;left:50%;transform:translateX(-50%);width:min(540px,92vw);background:rgba(10,14,22,0.96);border:1px solid #38bdf8;border-radius:8px;padding:12px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.7);';
+      'display:none;width:min(540px,92vw);background:rgba(10,14,22,0.96);border:1px solid #38bdf8;border-radius:8px;padding:12px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.7);';
 
     this.editPanelEl = document.createElement('div');
     this.editPanelEl.id = 'wb-edit-panel';
     this.editPanelEl.style.cssText =
-      'display:none;position:fixed;top:12px;right:12px;bottom:12px;width:360px;max-width:calc(100vw - 24px);background:rgba(10,14,22,0.94);border:1px solid #1e293b;border-radius:8px;padding:12px;pointer-events:auto;overflow-y:auto;flex-direction:column;gap:10px;font-size:12px;';
+      'display:none;width:360px;max-width:calc(100vw - 24px);background:rgba(10,14,22,0.94);border:1px solid #1e293b;border-radius:8px;padding:12px;pointer-events:auto;overflow-y:auto;flex-direction:column;gap:10px;font-size:12px;';
 
     this.mapPopoverEl = document.createElement('div');
     this.mapPopoverEl.id = 'wb-map-popover';
@@ -397,6 +397,12 @@ export class WorldbuilderEditorOverlay {
     if (this.isEditOpen && this.selectedId === entityId) {
       this.renderEditPanel();
     }
+  }
+
+  public clearSelection(): void {
+    this.selectedId = null;
+    this.witness.enabled = false;
+    if (this.isEditOpen) this.renderEditPanel();
   }
 
   public setFloatingBarOpen(open: boolean): void {

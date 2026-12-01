@@ -874,13 +874,48 @@ body[data-ui-foreground="workspace"][data-ui-mode="hidden"] #starsilk-show-hud {
 }
 
 #wb-floating-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
   max-width: calc(100vw - 24px);
   flex-wrap: wrap;
   justify-content: center;
-  bottom: max(14px, env(safe-area-inset-bottom));
   z-index: 45;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+}
+
+#wb-starknife-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 49;
+}
+
+#wb-atlas-modal {
+  position: fixed;
+  top: 10%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 47;
+}
+
+#wb-palette {
+  position: fixed;
+  top: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 47;
+}
+
+#wb-edit-panel {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 46;
 }
 
 [data-draggable="true"].is-dragging,

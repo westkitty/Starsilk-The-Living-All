@@ -93,6 +93,7 @@ export class WorldbuilderScene {
   private onTransformCommitted?: (id: string, pos: [number, number, number], rotDeg: [number, number, number], scale: number) => void;
   private onStarLongPress?: (starId: string) => void;
   private onEntitySpawned?: (entityId: string) => void;
+  private onClearSelection?: () => void;
 
   // Long-press detection state
   private pressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -120,6 +121,10 @@ export class WorldbuilderScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
+    this.controls.addEventListener('start', () => {
+      this.cameraDirector.state.aimId = null;
+      this.cameraDirector.state.anchorId = null;
+    });
 
     this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
     this.transformControls.addEventListener('dragging-changed', (ev) => {
@@ -204,7 +209,33 @@ export class WorldbuilderScene {
     dom.addEventListener('pointermove', (e) => {
       if (Math.hypot(e.clientX - this.pressStartXY[0], e.clientY - this.pressStartXY[1]) > 8) cancel();
     });
-    dom.addEventListener('pointerup', cancel);
+    dom.addEventListener('pointerup', (e) => {
+      cancel();
+      if (this.transformControls.dragging) return;
+      const dist = Math.hypot(e.clientX - this.pressStartXY[0], e.clientY - this.pressStartXY[1]);
+      if (dist > 5) return;
+
+      const rect = dom.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(ndc, this.camera);
+      const targets: THREE.Object3D[] = [
+        ...Array.from(this.stars.values(), (s) => s.rig.group),
+        ...Array.from(this.bodies.values(), (b) => b.rig.group),
+        ...Array.from(this.entities.values(), (ent) => ent.visual.group),
+        ...Array.from(this.zipGates.values(), (g) => g.group),
+      ];
+      if (ray.intersectObjects(targets, true).length === 0) {
+        this.releaseFocus();
+        if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+          document.activeElement.blur();
+        }
+        this.onClearSelection?.();
+      }
+    });
     dom.addEventListener('pointercancel', cancel);
   }
 
@@ -324,6 +355,17 @@ export class WorldbuilderScene {
 
   public setOnEntitySpawned(cb: (entityId: string) => void): void {
     this.onEntitySpawned = cb;
+  }
+
+  public setOnClearSelection(cb: () => void): void {
+    this.onClearSelection = cb;
+  }
+
+  public releaseFocus(): void {
+    this.cameraDirector.state.aimId = null;
+    this.cameraDirector.state.anchorId = null;
+    this.selectObject(null);
+    this.controls.enabled = true;
   }
 
   public setRenderProfile(profileId: LivingAllRenderProfileId): void {

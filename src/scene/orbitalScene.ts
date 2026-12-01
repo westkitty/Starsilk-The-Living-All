@@ -24,6 +24,7 @@ export interface SceneSelectionCallbacks {
   onSelectDrakken?: (strainId: DrakkenStrainId) => void;
   onSelectBody?: (bodyId: SystemBodyId) => void;
   onSelectSpacecraft?: (unitId: string) => void;
+  onClearSelection?: () => void;
 }
 
 const SUN_DIR = new THREE.Vector3(48, 9, -18).normalize();
@@ -676,6 +677,18 @@ export class OrbitalScene {
     }
   }
 
+  public releaseFocus(): void {
+    this.trackedTarget = null;
+    this.followedPacketId = null;
+    this.userOverrodeOrbit = true;
+    this.transitionAlpha = 1;
+    this.controls.enabled = true;
+  }
+
+  public isFreeExplore(): boolean {
+    return this.userOverrodeOrbit && this.trackedTarget === null;
+  }
+
   public async swapDrakkenAsset(strainId: DrakkenStrainId, assetId: string): Promise<void> {
     await this.systemScene.swapDrakkenAsset(strainId, assetId);
   }
@@ -884,7 +897,15 @@ export class OrbitalScene {
       } else if (ud?.kind === 'body' && ud.bodyId && this.callbacks.onSelectBody) {
         this.callbacks.onSelectBody(ud.bodyId as SystemBodyId);
       }
+      return;
     }
+
+    // Clicked away from any object: release tracking/selection back to free explore
+    this.releaseFocus();
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+      document.activeElement.blur();
+    }
+    this.callbacks.onClearSelection?.();
   };
 
   private onResize = (): void => {
