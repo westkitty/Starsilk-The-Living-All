@@ -107,6 +107,34 @@
 
 ---
 
+## 2E. Pure Observation — Single Interface Consolidation (`UI-01–UI-45`) & Bug Sweep
+
+### Consolidated Interface Ownership
+- **Authoritative State Owner**: `InterfaceController` (`src/cartographer/interfaceController.ts`) — `foreground: menu | workspace`, `mode: hidden | minimal | contextual_tool | required_modal`.
+- **Single Recovery Control**: `#starsilk-show-hud` (`Show HUD`, bottom-centered, visible ONLY in `workspace + hidden`).
+- **Authoritative Level 1 Minimalist HUD**: `#wb-floating-bar` (`Play/Pause`, `Maps`, `Overview`, `Telemetry` on canon, `Studio`, `Tools`, `Menu`, `Hide HUD`).
+- **Retired Legacy Chrome**: `#btn-show-hud` (from `src/ui/hud.ts`), `#wb-map-bar`, `#wb-command-dock`, `#wb-obs-recover` (from `src/worldbuilder/editorOverlay.ts`), duplicate `H` listener (from `src/main.ts`).
+- **Level 2 Contextual Tools** (`inert` + `aria-hidden="true"` when closed, restoring exact prior `hidden`/`minimal` mode on close): `studio`, `palette` (`Tools`), `maps` (`Map Library`), `atlas`, `telemetry` (Fallenstar `HudController`), `emergency_2d`, `secondary_view`, `crosshair`.
+- **Level 3 Required Modals**: `star_knife`.
+
+### `UI-01`–`UI-45` Acceptance Summary
+| IDs | Scope | Status | Evidence |
+|---|---|---|---|
+| UI-01–UI-05 | Threshold startup, no HUD over menu, Fallenstar Prime / noncanonical / Continue -> Pure Observation | PASS | `index.html`, `src/main.ts`, `tests/pureObservationConsolidation.test.ts`, Browser QA |
+| UI-06–UI-09 | Exactly one bottom-centered `Show HUD` button, no duplicate `Controls`/`Maps`/recovery buttons | PASS | `src/worldbuilder/editorOverlay.ts`, `src/style.css`, Browser QA |
+| UI-10–UI-19 | Single minimalist HUD (`#wb-floating-bar`), simulation/map/camera/authoring controls preserved, `Hide HUD` restores Pure Observation | PASS | `src/worldbuilder/editorOverlay.ts`, Browser QA |
+| UI-20–UI-28 | Idempotent 50-cycle toggling, `H`/`B`/`Escape` unified, navigation/asset load preserves hidden state, `inert` + `aria-hidden` on hidden UI | PASS | `src/cartographer/interfaceController.ts`, `tests/pureObservationConsolidation.test.ts` |
+| UI-29–UI-39 | Zero first-frame flash (`index.html`), contextual tool prior-mode restoration, canonical sim & DRAXIS intact | PASS | `index.html`, `src/main.ts`, `tests/pureObservationConsolidation.test.ts`, Browser QA |
+| UI-40–UI-45 | Regression tests, full Vitest suite, production build, Desktop + Mobile (`390x844`) & Live GitHub Pages verified | PASS | Vitest, `npm run build`, Live Pages QA |
+
+### Confirmed Bugs Fixed During Consolidation & Sweep
+- **BUG-01 (HIGH, FIXED AND VERIFIED)**: `editorOverlay.ts` initialized `isPureObservation = false`, mounted persistent `#wb-map-bar` + `#wb-command-dock` + `#wb-obs-recover` (`"Controls"`), and `openWorkspace()` forced `setPureObservation(false)`. Replaced with `InterfaceController` + single `#starsilk-show-hud` (`Show HUD`) + `#wb-floating-bar`.
+- **BUG-02 (HIGH, FIXED AND VERIFIED)**: `src/ui/hud.ts` mounted a second `#btn-show-hud` (`"Show HUD (H)"`) and `src/main.ts` registered a competing `H` key listener. Retired `#btn-show-hud`, converted `HudController` to Level 2 `telemetry` tool, and unified `H`/`B`/`Escape` in `InterfaceController`.
+- **BUG-03 (MEDIUM, FIXED AND VERIFIED)**: `src/main.ts` ran `hud.update(...)` every 80ms even while Fallenstar telemetry was hidden. Gated on `hud.isVisible()`.
+- **BUG-04 (MEDIUM, FIXED AND VERIFIED)**: Async `spawnEntity()` in `worldbuilderScene.ts` finished after synchronous `renderEditPanel()`, leaving Living Articulation controls hidden until re-selected. Added `onEntitySpawned` -> `notifyEntitySpawned(id)`.
+
+---
+
 ## 3. Manual Physical-Device Checklist (`M01–M18` — `NOT RUN` on Physical Hardware)
 
 Target hardware: Samsung Galaxy Tab S9 Ultra (S Pen), Samsung Galaxy Tab S6, Samsung Galaxy S21+, Desktop browser.

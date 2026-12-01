@@ -7,13 +7,14 @@ import { HudController } from './ui/hud';
 import { WorldbuilderController } from './worldbuilder/worldbuilderController';
 import { ThresholdOverlay } from './cartographer/thresholdOverlay';
 import { saveResumableSession } from './cartographer/thresholdState';
+import { InterfaceController } from './cartographer/interfaceController';
 
 const appEl = document.getElementById('app');
 if (!appEl) {
   throw new Error('Missing #app mount element');
 }
 
-document.body.classList.add('threshold-active');
+const interfaceController = new InterfaceController();
 
 const canvasHost = document.createElement('main');
 canvasHost.id = 'canvas-host';
@@ -141,6 +142,9 @@ const hud = new HudController(hudHost, {
     cameraMode = 'final_seam';
     scene.setCameraMode('final_seam');
   },
+  onDismissTelemetry: () => {
+    interfaceController.closeTool('telemetry');
+  },
 });
 
 // Keyboard shortcuts
@@ -179,8 +183,6 @@ window.addEventListener('keydown', (e) => {
     simSpeed = 1;
     cameraMode = 'final_seam';
     scene.setCameraMode('final_seam');
-  } else if (e.key === 'h' || e.key === 'H') {
-    hud.toggleHud();
   }
 });
 
@@ -195,7 +197,7 @@ const worldbuilder = new WorldbuilderController(
     canvasHost.style.display = canonVisible ? 'block' : 'none';
     wbHost.style.display = canonVisible ? 'none' : 'block';
   },
-  () => hud.toggleHud(),
+  () => interfaceController.openTool('telemetry'),
   () => hud.setHudVisible(false),
   () => {
     const meta = worldbuilder.getSessionMeta();
@@ -210,9 +212,25 @@ const worldbuilder = new WorldbuilderController(
       simTimeElapsed: engine.timeElapsed,
     });
     isPlaying = false;
-    hud.setHudVisible(false);
-    worldbuilder.dismissWorkspaceOverlays();
+    interfaceController.enterMenu();
     threshold.open();
+  },
+  {
+    interfaceController,
+    getCanonPlayback: () => ({ playing: isPlaying, speed: simSpeed }),
+    onToggleCanonPlay: () => {
+      isPlaying = !isPlaying;
+    },
+    onCanonOverview: () => {
+      cameraMode = 'overview';
+      scene.setCameraMode('overview');
+    },
+    onSetTelemetryVisible: (visible) => {
+      hud.setHudVisible(visible);
+      if (visible) {
+        hud.update(engine, isPlaying, simSpeed, cameraMode, selectedSegmentIndex, selectedPacketId);
+      }
+    },
   },
 );
 
@@ -223,41 +241,39 @@ const threshold = new ThresholdOverlay(
   {
     onExplore: () => {
       isPlaying = false;
-      hud.setHudVisible(false);
+      interfaceController.enterOrdinaryWorkspace();
       void worldbuilder.switchSystem('fallenstar_prime_canon');
-      worldbuilder.openWorkspace('survey', false);
     },
     onContinue: (session) => {
-      hud.setHudVisible(false);
+      interfaceController.enterOrdinaryWorkspace();
       void worldbuilder.switchSystem(session.systemId);
-      worldbuilder.openWorkspace(session.workspace, !session.isCanon);
       if (session.systemId === 'fallenstar_prime_canon') {
         isPlaying = true;
       }
     },
     onCreateMap: () => {
       isPlaying = false;
-      hud.setHudVisible(false);
+      interfaceController.enterOrdinaryWorkspace();
       worldbuilder.openNewMapPrompt();
     },
     onOpenSystem: (systemId) => {
-      hud.setHudVisible(false);
+      interfaceController.enterOrdinaryWorkspace();
       void worldbuilder.switchSystem(systemId);
       isPlaying = systemId === 'fallenstar_prime_canon';
     },
     onEnterFallenstarPrime: () => {
+      interfaceController.enterOrdinaryWorkspace();
       void worldbuilder.switchSystem('fallenstar_prime_canon');
       isPlaying = true;
-      hud.setHudVisible(false);
     },
     onOpenProduction: () => {
       isPlaying = false;
-      hud.setHudVisible(false);
+      interfaceController.enterOrdinaryWorkspace();
       worldbuilder.openWorkspace('produce', true);
     },
     onOpenFieldbook: () => {
       isPlaying = false;
-      hud.setHudVisible(false);
+      interfaceController.enterOrdinaryWorkspace();
       worldbuilder.openWorkspace('survey', true);
     },
     onPreferencesChanged: (prefs) => {
@@ -297,7 +313,7 @@ function animate(now: number): void {
     scene.update(engine, realDt);
 
     hudAccum += realDt;
-    if (hudAccum >= 0.08) {
+    if (hud.isVisible() && hudAccum >= 0.08) {
       hudAccum = 0;
       hud.update(engine, isPlaying, simSpeed, cameraMode, selectedSegmentIndex, selectedPacketId);
     }

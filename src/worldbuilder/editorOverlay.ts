@@ -45,6 +45,10 @@ import {
   renderSecondaryViewportHtml,
   type CartographerWorkspaceState,
 } from '../cartographer/workspacePanels';
+import {
+  InterfaceController,
+  type InterfaceStateSnapshot,
+} from '../cartographer/interfaceController';
 
 export interface EditorCallbacks {
   onSelectSystem: (systemId: string) => void;
@@ -55,6 +59,10 @@ export interface EditorCallbacks {
   onToggleFallenstarHud: () => void;
   onCloseAllUi: () => void;
   onReturnToMenu?: () => void;
+  getCanonPlayback?: () => { playing: boolean; speed: number };
+  onToggleCanonPlay?: () => void;
+  onCanonOverview?: () => void;
+  onSetTelemetryVisible?: (visible: boolean) => void;
 }
 
 /**
@@ -71,11 +79,9 @@ export class WorldbuilderEditorOverlay {
   private atlasModalEl: HTMLElement;
   private editPanelEl: HTMLElement;
   private aspectFrameEl: HTMLElement;
-  private mapBarEl: HTMLElement;
   private mapPopoverEl: HTMLElement;
   private toastEl: HTMLElement;
-  private commandDockEl: HTMLElement;
-  private obsRecoverEl: HTMLButtonElement;
+  private showHudBtn: HTMLButtonElement;
   private contextMenuEl: HTMLElement;
   private crosshairEl: HTMLElement;
   private secondaryViewportEl: HTMLElement;
@@ -85,11 +91,9 @@ export class WorldbuilderEditorOverlay {
   private isPaletteOpen = false;
   private isFloatingBarOpen = false;
   private isAtlasOpen = false;
-  private isMapBarCollapsed = false;
-  private isPureObservation = false;
   private isSecondaryOpen = false;
   private isEmergency2DOpen = false;
-  private activeMapPopover: 'none' | 'new' | 'saveas' = 'none';
+  private activeMapPopover: 'none' | 'menu' | 'new' | 'saveas' = 'none';
   private toastTimer: number | null = null;
   private selectedId: string | null = null;
   private activeSystem: LivingAllExtendedSystem;
@@ -114,6 +118,7 @@ export class WorldbuilderEditorOverlay {
     private readonly getWbScene: () => WorldbuilderScene | null,
     initialSystem: StarSystemDefinition,
     private readonly callbacks: EditorCallbacks,
+    public readonly interfaceController: InterfaceController = new InterfaceController(),
   ) {
     this.activeSystem = initialSystem as LivingAllExtendedSystem;
 
@@ -149,23 +154,17 @@ export class WorldbuilderEditorOverlay {
     this.editPanelEl.style.cssText =
       'display:none;position:fixed;top:12px;right:12px;bottom:12px;width:360px;background:rgba(10,14,22,0.94);border:1px solid #1e293b;border-radius:8px;padding:12px;pointer-events:auto;overflow-y:auto;flex-direction:column;gap:10px;font-size:12px;';
 
-    this.mapBarEl = document.createElement('div');
-    this.mapBarEl.id = 'wb-map-bar';
-
     this.mapPopoverEl = document.createElement('div');
     this.mapPopoverEl.id = 'wb-map-popover';
 
     this.toastEl = document.createElement('div');
     this.toastEl.id = 'wb-map-toast';
 
-    this.commandDockEl = document.createElement('div');
-    this.commandDockEl.id = 'wb-command-dock';
-
-    this.obsRecoverEl = document.createElement('button');
-    this.obsRecoverEl.id = 'wb-obs-recover';
-    this.obsRecoverEl.type = 'button';
-    this.obsRecoverEl.textContent = 'Controls';
-    this.obsRecoverEl.title = 'Recover Controls from Pure Observation';
+    this.showHudBtn = document.createElement('button');
+    this.showHudBtn.id = 'starsilk-show-hud';
+    this.showHudBtn.type = 'button';
+    this.showHudBtn.textContent = 'Show HUD';
+    this.showHudBtn.setAttribute('aria-label', 'Show HUD');
 
     this.contextMenuEl = document.createElement('div');
     this.contextMenuEl.id = 'wb-context-menu';
@@ -198,11 +197,9 @@ export class WorldbuilderEditorOverlay {
 
     this.container.append(
       this.aspectFrameEl,
-      this.mapBarEl,
       this.mapPopoverEl,
       this.toastEl,
-      this.commandDockEl,
-      this.obsRecoverEl,
+      this.showHudBtn,
       this.contextMenuEl,
       this.crosshairEl,
       this.secondaryViewportEl,
@@ -215,38 +212,110 @@ export class WorldbuilderEditorOverlay {
     );
     hostEl.appendChild(this.container);
     this.registerCartographerCommands();
-    this.renderMapBar();
-    this.renderCommandDock();
-    this.obsRecoverEl.addEventListener('click', () => this.setPureObservation(false));
+    this.showHudBtn.addEventListener('click', () => this.interfaceController.showHud());
+    this.interfaceController.subscribe((snap) => this.applyInterfaceState(snap));
+    this.applyInterfaceState(this.interfaceController.getState());
     this.bindGlobalKeys();
+  }
+
+  private setElementActive(el: HTMLElement, visible: boolean, displayMode: 'flex' | 'block' | 'inline-flex' = 'flex'): void {
+    el.style.display = visible ? displayMode : 'none';
+    el.setAttribute('aria-hidden', String(!visible));
+    (el as HTMLElement & { inert: boolean }).inert = !visible;
+  }
+
+  private applyInterfaceState(snap: InterfaceStateSnapshot): void {
+    const inWorkspace = snap.foreground === 'workspace';
+    const showRecovery = inWorkspace && snap.mode === 'hidden';
+    const showMinimal = inWorkspace && snap.mode === 'minimal';
+    const tool = inWorkspace && snap.mode === 'contextual_tool' ? snap.activeTool : null;
+    const modal = inWorkspace && snap.mode === 'required_modal' ? snap.activeModal : null;
+
+    this.isFloatingBarOpen = showMinimal;
+    this.isEditOpen = tool === 'studio';
+    this.isPaletteOpen = tool === 'palette';
+    this.isAtlasOpen = tool === 'atlas';
+    this.isSecondaryOpen = tool === 'secondary_view';
+    this.isEmergency2DOpen = tool === 'emergency_2d';
+    if (tool !== 'maps' && this.activeMapPopover !== 'none') {
+      this.activeMapPopover = 'none';
+    }
+
+    this.setElementActive(this.showHudBtn, showRecovery, 'inline-flex');
+    this.setElementActive(this.floatingBarEl, showMinimal, 'flex');
+    if (showMinimal) this.renderFloatingBar();
+
+    this.setElementActive(this.editPanelEl, this.isEditOpen, 'flex');
+    const wb = this.getWbScene();
+    wb?.setEditMode(this.isEditOpen);
+    if (this.isEditOpen) {
+      this.renderEditPanel();
+      if (this.selectedId) wb?.selectObject(this.selectedId);
+    }
+
+    this.setElementActive(this.paletteEl, this.isPaletteOpen, 'block');
+    if (this.isPaletteOpen) this.renderPalette();
+
+    this.setElementActive(this.atlasModalEl, this.isAtlasOpen, 'block');
+    if (this.isAtlasOpen) this.renderAtlasModal();
+
+    this.setElementActive(this.mapPopoverEl, tool === 'maps', 'flex');
+    if (tool === 'maps') {
+      if (this.activeMapPopover === 'none') this.activeMapPopover = 'menu';
+      this.renderMapPopover();
+    } else {
+      this.mapPopoverEl.innerHTML = '';
+    }
+
+    this.setElementActive(this.secondaryViewportEl, this.isSecondaryOpen, 'flex');
+    if (this.isSecondaryOpen) this.renderSecondaryViewport();
+
+    this.setElementActive(this.emergencyMapEl, this.isEmergency2DOpen, 'flex');
+    if (this.isEmergency2DOpen) this.renderEmergency2DMap();
+
+    this.setElementActive(this.starKnifeEl, modal === 'star_knife', 'block');
+    this.setElementActive(this.contextMenuEl, false, 'flex');
+
+    if (tool !== 'crosshair') {
+      this.cgState.precisionCrosshair = false;
+      this.touchEngine.setPrecisionPlacementMode(false);
+      this.setElementActive(this.crosshairEl, false, 'flex');
+    }
+
+    this.callbacks.onSetTelemetryVisible?.(tool === 'telemetry');
+    if (!inWorkspace) {
+      this.aspectFrameEl.style.display = 'none';
+      this.callbacks.onCloseAllUi();
+    }
   }
 
   private bindGlobalKeys(): void {
     window.addEventListener('keydown', (e) => {
-      if (document.body.classList.contains('threshold-active')) return;
+      if (this.interfaceController.getState().foreground === 'menu') return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-        if (e.key === 'Escape') this.dismissAll();
+        if (e.key === 'Escape') this.interfaceController.handleEscape();
         return;
       }
-      if (e.key.toLowerCase() === 'e' && !e.metaKey && !e.ctrlKey) {
+      const key = e.key.toLowerCase();
+      if ((key === 'h' || key === 'b') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        this.interfaceController.toggleHud();
+      } else if (key === 'e' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         this.setEditOpen(!this.isEditOpen);
-      } else if (e.key.toLowerCase() === 'b' && !e.metaKey && !e.ctrlKey) {
-        e.preventDefault();
-        this.setFloatingBarOpen(!this.isFloatingBarOpen);
-      } else if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+      } else if (key === 'k' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
         e.preventDefault();
         this.setPaletteOpen(!this.isPaletteOpen);
-      } else if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey) {
+      } else if (key === 'm' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         this.setAtlasOpen(!this.isAtlasOpen);
-      } else if (e.shiftKey && e.key.toLowerCase() === 'x') {
+      } else if (e.shiftKey && key === 'x') {
         e.preventDefault();
         this.openStarKnifePrompt(this.activeSystem.stars[0]?.id || 'star_primary');
       } else if (e.key === 'Escape') {
-        this.dismissAll();
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && this.isEditOpen) {
+        this.interfaceController.handleEscape();
+      } else if ((e.metaKey || e.ctrlKey) && key === 'z' && this.isEditOpen) {
         e.preventDefault();
         if (e.shiftKey) this.undoStack.redo();
         else this.undoStack.undo();
@@ -268,55 +337,40 @@ export class WorldbuilderEditorOverlay {
       cameraTarget: [0, 0, 0],
       timestampMs: Date.now(),
     });
-    this.renderMapBar();
-    this.renderCommandDock();
     if (this.isSecondaryOpen) this.renderSecondaryViewport();
     if (this.isEditOpen) this.renderEditPanel();
     if (this.isPaletteOpen) this.renderPalette();
     if (this.isFloatingBarOpen) this.renderFloatingBar();
   }
 
+  public notifyEntitySpawned(entityId: string): void {
+    if (this.isEditOpen && this.selectedId === entityId) {
+      this.renderEditPanel();
+    }
+  }
+
   public setFloatingBarOpen(open: boolean): void {
-    this.isFloatingBarOpen = open;
-    this.floatingBarEl.style.display = open ? 'flex' : 'none';
-    if (open) this.renderFloatingBar();
+    if (open) this.interfaceController.showHud();
+    else this.interfaceController.hideHud();
   }
 
   public setEditOpen(open: boolean): void {
-    this.isEditOpen = open;
-    this.editPanelEl.style.display = open ? 'flex' : 'none';
-    document.body.classList.toggle('wb-studio-open', open);
-    const wb = this.getWbScene();
-    wb?.setEditMode(open);
-    if (open) {
-      this.isPaletteOpen = false;
-      this.paletteEl.style.display = 'none';
-      this.renderEditPanel();
-      if (this.selectedId) wb?.selectObject(this.selectedId);
-    }
-    this.renderMapBar();
+    if (open) this.interfaceController.openTool('studio');
+    else this.interfaceController.closeTool('studio');
   }
 
   public setPaletteOpen(open: boolean): void {
-    this.isPaletteOpen = open;
-    this.paletteEl.style.display = open ? 'block' : 'none';
-    if (open) this.renderPalette();
+    if (open) this.interfaceController.openTool('palette');
+    else this.interfaceController.closeTool('palette');
   }
 
   public setAtlasOpen(open: boolean): void {
-    this.isAtlasOpen = open;
-    this.atlasModalEl.style.display = open ? 'block' : 'none';
-    if (open) this.renderAtlasModal();
+    if (open) this.interfaceController.openTool('atlas');
+    else this.interfaceController.closeTool('atlas');
   }
 
   public dismissAll(): void {
-    this.setEditOpen(false);
-    this.setPaletteOpen(false);
-    this.setFloatingBarOpen(false);
-    this.setAtlasOpen(false);
-    this.activeMapPopover = 'none';
-    this.renderMapPopover();
-    this.starKnifeEl.style.display = 'none';
+    this.interfaceController.hideHud();
     this.aspectFrameEl.style.display = 'none';
     this.callbacks.onCloseAllUi();
   }
@@ -331,129 +385,100 @@ export class WorldbuilderEditorOverlay {
     }, 2600);
   }
 
-  private renderMapBar(): void {
-    if (this.isMapBarCollapsed) {
-      this.mapBarEl.innerHTML = `
-        <button id="wb-bar-expand-btn" class="wb-bar-btn" type="button" title="Show Map Controls">Maps ▾</button>
-      `;
-      this.mapBarEl.querySelector('#wb-bar-expand-btn')?.addEventListener('click', () => {
-        this.isMapBarCollapsed = false;
-        this.renderMapBar();
-      });
-      this.renderMapPopover();
-      return;
-    }
-
-    const systems = this.store.list();
-    const saveState = this.store.getSaveState();
-    this.mapBarEl.innerHTML = `
-      <select id="wb-bar-open-select" class="wb-bar-select" title="Open Saved Map or Location" aria-label="Open Map">
-        ${systems
-          .map(
-            (s) =>
-              `<option value="${escapeHtml(s.id)}" ${s.id === this.activeSystem.id ? 'selected' : ''}>${escapeHtml(s.name)}${s.isCanon ? ' [CANON]' : ''}</option>`,
-          )
-          .join('')}
-      </select>
-      <span id="wb-save-state-pill" class="wb-save-pill" title="Persistence status">${saveState.toUpperCase()}</span>
-      <button id="wb-bar-new-btn" class="wb-bar-btn" type="button">+ New Map</button>
-      <button id="wb-bar-save-btn" class="wb-bar-btn" type="button">Save</button>
-      <button id="wb-bar-saveas-btn" class="wb-bar-btn" type="button">Save As</button>
-      <label class="wb-bar-btn" style="display:inline-flex;align-items:center;cursor:pointer;">Import<input id="wb-bar-import-file" type="file" accept=".json" style="display:none;"/></label>
-      <button id="wb-bar-export-btn" class="wb-bar-btn" type="button">Export</button>
-      <button id="wb-bar-studio-btn" class="wb-bar-btn" type="button">${this.isEditOpen ? 'Close Studio' : 'Studio'}</button>
-      <button id="wb-bar-menu-btn" class="wb-bar-btn" type="button" title="Return to Main Menu">Menu</button>
-      <button id="wb-bar-collapse-btn" class="wb-bar-btn" type="button" title="Collapse Map Bar">−</button>
-    `;
-
-    this.mapBarEl.querySelector('#wb-bar-menu-btn')?.addEventListener('click', () => {
-      this.callbacks.onReturnToMenu?.();
-    });
-
-    this.mapBarEl.querySelector('#wb-bar-open-select')?.addEventListener('change', (e) => {
-      const id = (e.target as HTMLSelectElement).value;
-      const target = this.store.get(id);
-      this.activeMapPopover = 'none';
-      this.renderMapPopover();
-      this.callbacks.onSelectSystem(id);
-      if (target) this.showToast(`Opened "${target.name}"`);
-    });
-
-    this.mapBarEl.querySelector('#wb-bar-new-btn')?.addEventListener('click', () => {
-      this.activeMapPopover = this.activeMapPopover === 'new' ? 'none' : 'new';
-      this.renderMapPopover();
-    });
-
-    this.mapBarEl.querySelector('#wb-bar-save-btn')?.addEventListener('click', () => {
-      if (this.activeSystem.isCanon) {
-        this.activeMapPopover = 'saveas';
-        this.renderMapPopover();
-        this.showToast('Canon map is protected — save as a new map copy');
-        return;
-      }
-      const res = this.store.save(this.activeSystem);
-      if (res.ok) this.showToast(`Saved "${this.activeSystem.name}"`);
-      else this.showToast(res.errors?.[0] || 'Save failed');
-    });
-
-    this.mapBarEl.querySelector('#wb-bar-saveas-btn')?.addEventListener('click', () => {
-      this.activeMapPopover = this.activeMapPopover === 'saveas' ? 'none' : 'saveas';
-      this.renderMapPopover();
-    });
-
-    this.mapBarEl.querySelector('#wb-bar-import-file')?.addEventListener('change', async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-      try {
-        const res = this.store.importPackage(JSON.parse(await file.text()));
-        if (res.ok && res.system) {
-          this.activeMapPopover = 'none';
-          this.renderMapPopover();
-          this.callbacks.onSelectSystem(res.system.id);
-          this.showToast(`Imported "${res.system.name}"`);
-        } else {
-          this.showToast(res.errors[0] || 'Invalid map JSON');
-        }
-      } catch {
-        this.showToast('Failed to parse map JSON');
-      }
-    });
-
-    this.mapBarEl.querySelector('#wb-bar-export-btn')?.addEventListener('click', () => {
-      const pkg = this.store.exportPackage(this.activeSystem.id);
-      if (!pkg) return;
-      const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${this.activeSystem.id}.starsilk.json`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      this.showToast(`Exported "${this.activeSystem.name}"`);
-    });
-
-    this.mapBarEl.querySelector('#wb-bar-studio-btn')?.addEventListener('click', () => {
-      this.setEditOpen(!this.isEditOpen);
-      this.renderMapBar();
-    });
-
-    this.mapBarEl.querySelector('#wb-bar-collapse-btn')?.addEventListener('click', () => {
-      this.isMapBarCollapsed = true;
-      this.activeMapPopover = 'none';
-      this.renderMapBar();
-    });
-
-    this.renderMapPopover();
-  }
-
   private renderMapPopover(): void {
-    if (this.activeMapPopover === 'none' || this.isMapBarCollapsed) {
-      this.mapPopoverEl.style.display = 'none';
+    if (this.activeMapPopover === 'none') {
       this.mapPopoverEl.innerHTML = '';
       return;
     }
 
-    this.mapPopoverEl.style.display = 'flex';
+    if (this.activeMapPopover === 'menu') {
+      const systems = this.store.list();
+      const saveState = this.store.getSaveState();
+      this.mapPopoverEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="wb-pop-title">Map Library &amp; Persistence</div>
+          <span class="wb-save-pill">${saveState.toUpperCase()}</span>
+        </div>
+        <label class="wb-pop-label">Open Saved Map or Location
+          <select id="wb-bar-open-select" class="wb-bar-select" style="width:100%;">
+            ${systems
+              .map(
+                (s) =>
+                  `<option value="${escapeHtml(s.id)}" ${s.id === this.activeSystem.id ? 'selected' : ''}>${escapeHtml(s.name)}${s.isCanon ? ' [CANON]' : ''}</option>`,
+              )
+              .join('')}
+          </select>
+        </label>
+        <div class="wb-pop-actions" style="flex-wrap:wrap;">
+          <button id="wb-bar-new-btn" class="wb-bar-btn" type="button">+ New Map</button>
+          <button id="wb-bar-save-btn" class="wb-bar-btn" type="button">Save</button>
+          <button id="wb-bar-saveas-btn" class="wb-bar-btn" type="button">Save As</button>
+          <label class="wb-bar-btn" style="display:inline-flex;align-items:center;cursor:pointer;">Import<input id="wb-bar-import-file" type="file" accept=".json" style="display:none;"/></label>
+          <button id="wb-bar-export-btn" class="wb-bar-btn" type="button">Export</button>
+          <button id="wb-pop-close" class="wb-bar-btn" type="button">Close</button>
+        </div>
+      `;
+
+      this.mapPopoverEl.querySelector('#wb-bar-open-select')?.addEventListener('change', (e) => {
+        const id = (e.target as HTMLSelectElement).value;
+        const target = this.store.get(id);
+        this.interfaceController.closeTool('maps');
+        this.callbacks.onSelectSystem(id);
+        if (target) this.showToast(`Opened "${target.name}"`);
+      });
+      this.mapPopoverEl.querySelector('#wb-bar-new-btn')?.addEventListener('click', () => {
+        this.activeMapPopover = 'new';
+        this.renderMapPopover();
+      });
+      this.mapPopoverEl.querySelector('#wb-bar-save-btn')?.addEventListener('click', () => {
+        if (this.activeSystem.isCanon) {
+          this.activeMapPopover = 'saveas';
+          this.renderMapPopover();
+          this.showToast('Canon map is protected — save as a new map copy');
+          return;
+        }
+        const res = this.store.save(this.activeSystem);
+        if (res.ok) this.showToast(`Saved "${this.activeSystem.name}"`);
+        else this.showToast(res.errors?.[0] || 'Save failed');
+      });
+      this.mapPopoverEl.querySelector('#wb-bar-saveas-btn')?.addEventListener('click', () => {
+        this.activeMapPopover = 'saveas';
+        this.renderMapPopover();
+      });
+      this.mapPopoverEl.querySelector('#wb-bar-import-file')?.addEventListener('change', async (e) => {
+        const file = (e.target as HTMLInputElement).files?.[0];
+        if (!file) return;
+        try {
+          const res = this.store.importPackage(JSON.parse(await file.text()));
+          if (res.ok && res.system) {
+            this.interfaceController.closeTool('maps');
+            this.callbacks.onSelectSystem(res.system.id);
+            this.showToast(`Imported "${res.system.name}"`);
+          } else {
+            this.showToast(res.errors[0] || 'Invalid map JSON');
+          }
+        } catch {
+          this.showToast('Failed to parse map JSON');
+        }
+      });
+      this.mapPopoverEl.querySelector('#wb-bar-export-btn')?.addEventListener('click', () => {
+        const pkg = this.store.exportPackage(this.activeSystem.id);
+        if (!pkg) return;
+        const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${this.activeSystem.id}.starsilk.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this.showToast(`Exported "${this.activeSystem.name}"`);
+      });
+      this.mapPopoverEl.querySelector('#wb-pop-close')?.addEventListener('click', () => {
+        this.interfaceController.closeTool('maps');
+      });
+      return;
+    }
+
     if (this.activeMapPopover === 'new') {
       const templates = STAR_SYSTEM_TEMPLATES.filter((t) => !t.isCanon);
       this.mapPopoverEl.innerHTML = `
@@ -475,14 +500,12 @@ export class WorldbuilderEditorOverlay {
         const tpl = (this.mapPopoverEl.querySelector('#wb-pop-tpl') as HTMLSelectElement).value as StarSystemTemplateId;
         const customName = (this.mapPopoverEl.querySelector('#wb-pop-new-name') as HTMLInputElement).value.trim() || undefined;
         const created = this.store.createFromTemplate(tpl, customName);
-        this.activeMapPopover = 'none';
-        this.renderMapPopover();
+        this.interfaceController.closeTool('maps');
         this.callbacks.onSelectSystem(created.id);
         this.showToast(`Created & opened "${created.name}"`);
       });
       this.mapPopoverEl.querySelector('#wb-pop-cancel')?.addEventListener('click', () => {
-        this.activeMapPopover = 'none';
-        this.renderMapPopover();
+        this.interfaceController.closeTool('maps');
       });
       return;
     }
@@ -490,7 +513,7 @@ export class WorldbuilderEditorOverlay {
     this.mapPopoverEl.innerHTML = `
       <div class="wb-pop-title">Save Map As</div>
       <label class="wb-pop-label">New Map Name
-        <input id="wb-pop-saveas-name" class="wb-pop-input" type="text" value="${this.activeSystem.name} Copy" />
+        <input id="wb-pop-saveas-name" class="wb-pop-input" type="text" value="${escapeHtml(this.activeSystem.name)} Copy" />
       </label>
       <div class="wb-pop-actions">
         <button id="wb-pop-saveas-ok" class="wb-bar-btn" type="button">Save Copy</button>
@@ -500,14 +523,12 @@ export class WorldbuilderEditorOverlay {
     this.mapPopoverEl.querySelector('#wb-pop-saveas-ok')?.addEventListener('click', () => {
       const name = (this.mapPopoverEl.querySelector('#wb-pop-saveas-name') as HTMLInputElement).value.trim() || `${this.activeSystem.name} Copy`;
       const saved = this.store.saveAs(this.activeSystem, name);
-      this.activeMapPopover = 'none';
-      this.renderMapPopover();
+      this.interfaceController.closeTool('maps');
       this.callbacks.onSelectSystem(saved.id);
       this.showToast(`Saved as "${saved.name}"`);
     });
     this.mapPopoverEl.querySelector('#wb-pop-cancel')?.addEventListener('click', () => {
-      this.activeMapPopover = 'none';
-      this.renderMapPopover();
+      this.interfaceController.closeTool('maps');
     });
   }
 
@@ -515,17 +536,18 @@ export class WorldbuilderEditorOverlay {
     return this.isEditOpen;
   }
 
-  public openWorkspace(ws: WorkspaceModeId, openStudio = true): void {
+  public openWorkspace(ws: WorkspaceModeId, openStudio = false): void {
     this.cgState.workspace = ws;
-    this.setPureObservation(false);
-    this.setEditOpen(openStudio);
+    if (openStudio) {
+      this.interfaceController.openTool('studio');
+    } else {
+      this.interfaceController.enterOrdinaryWorkspace();
+    }
   }
 
   public openNewMapPrompt(): void {
-    this.setPureObservation(false);
-    this.isMapBarCollapsed = false;
     this.activeMapPopover = 'new';
-    this.renderMapBar();
+    this.interfaceController.openTool('maps');
   }
 
   public getSessionMeta(): { workspace: WorkspaceModeId; activeLens: SpatialLensId; historicalYear: number } {
@@ -546,13 +568,12 @@ export class WorldbuilderEditorOverlay {
     if (this.audio.enabled !== prefs.audioEnabled) {
       this.audio.toggle();
     }
-    this.renderCommandDock();
   }
 
   public openStarKnifePrompt(_starId: string): void {
     const isCanon = this.activeSystem.isCanon;
     const collapsed = Boolean(this.activeSystem.locationMeta?.starCollapsed);
-    this.starKnifeEl.style.display = 'block';
+    this.interfaceController.openModal('star_knife');
     this.starKnifeEl.innerHTML = `
       <div style="font-size:13px;font-weight:700;color:#7dd3fc;margin-bottom:6px;">THE STAR KNIFE — STELLAR EXTRACTION</div>
       ${isCanon ? `
@@ -582,7 +603,7 @@ export class WorldbuilderEditorOverlay {
       (b as HTMLElement).style.cssText += 'padding:6px 11px;border-radius:5px;border:1px solid #334155;background:#111827;color:#e2e8f0;cursor:pointer;font-size:12px;';
     });
     this.starKnifeEl.querySelector('#sk-cancel')?.addEventListener('click', () => {
-      this.starKnifeEl.style.display = 'none';
+      this.interfaceController.closeModal();
     });
     this.starKnifeEl.querySelector('#sk-confirm')?.addEventListener('click', () => {
       const wb = this.getWbScene();
@@ -596,7 +617,7 @@ export class WorldbuilderEditorOverlay {
         this.audio.playCollapseTransient();
         this.store.save(this.activeSystem);
       }
-      this.starKnifeEl.style.display = 'none';
+      this.interfaceController.closeModal();
       if (this.isEditOpen) this.renderEditPanel();
       if (this.isAtlasOpen) this.renderAtlasModal();
     });
@@ -607,67 +628,69 @@ export class WorldbuilderEditorOverlay {
         this.activeSystem = restored;
         this.store.save(restored);
       }
-      this.starKnifeEl.style.display = 'none';
+      this.interfaceController.closeModal();
       if (this.isEditOpen) this.renderEditPanel();
     });
   }
 
   private renderFloatingBar(): void {
+    const isCanon = this.activeSystem.isCanon;
     const wb = this.getWbScene();
-    const pb = wb?.getPlayback() || { playing: true, speed: 1, simTime: 0 };
+    const pb = isCanon
+      ? this.callbacks.getCanonPlayback?.() || { playing: false, speed: 1 }
+      : wb?.getPlayback() || { playing: true, speed: 1, simTime: 0 };
+
     this.floatingBarEl.innerHTML = `
       <button id="fb-play" class="fb-b" type="button">${pb.playing ? 'Pause' : 'Play'}</button>
-      <button id="fb-witness" class="fb-b" type="button">${this.witness.enabled ? 'Witness: ON' : 'Witness'}</button>
-      <button id="fb-next" class="fb-b" type="button">Next Event</button>
-      <button id="fb-atlas" class="fb-b" type="button">Atlas (M)</button>
-      <button id="fb-sound" class="fb-b" type="button">${this.audio.enabled ? 'Sound: ON' : 'Sound: OFF'}</button>
+      <button id="fb-maps" class="fb-b" type="button">Maps</button>
       <button id="fb-overview" class="fb-b" type="button">Overview</button>
-      <button id="fb-png" class="fb-b" type="button">Capture</button>
-      <button id="fb-edit" class="fb-b" type="button">Edit (E)</button>
-      <button id="fb-hide" class="fb-b" type="button">Hide (Esc)</button>
+      ${isCanon ? '<button id="fb-telemetry" class="fb-b" type="button">Telemetry</button>' : ''}
+      <button id="fb-edit" class="fb-b" type="button">Studio</button>
+      <button id="fb-tools" class="fb-b" type="button">Tools</button>
+      <button id="fb-menu" class="fb-b" type="button">Menu</button>
+      <button id="fb-hide" class="fb-b" type="button">Hide HUD</button>
     `;
     this.floatingBarEl.querySelectorAll('.fb-b').forEach((b) => {
-      (b as HTMLElement).style.cssText = 'background:#111827;color:#e2e8f0;border:1px solid #263244;border-radius:999px;padding:4px 10px;font-size:11px;cursor:pointer;';
+      (b as HTMLElement).style.cssText =
+        'background:#111827;color:#e2e8f0;border:1px solid #263244;border-radius:999px;padding:7px 12px;min-height:38px;font-size:12px;cursor:pointer;white-space:nowrap;';
     });
     this.floatingBarEl.querySelector('#fb-play')?.addEventListener('click', () => {
-      wb?.setPlayback(!pb.playing);
-      this.renderFloatingBar();
-    });
-    this.floatingBarEl.querySelector('#fb-witness')?.addEventListener('click', () => {
-      this.witness.enabled = !this.witness.enabled;
-      if (!this.witness.enabled && wb) {
-        wb.cameraDirector.state.aimId = null;
-        wb.cameraDirector.state.anchorId = null;
-      } else if (wb) {
-        const tgt = this.witness.nextTarget(this.activeSystem);
-        if (tgt) wb.cameraDirector.state.aimId = tgt.id;
+      if (isCanon && this.callbacks.onToggleCanonPlay) {
+        this.callbacks.onToggleCanonPlay();
+      } else {
+        wb?.setPlayback(!pb.playing);
       }
       this.renderFloatingBar();
     });
-    this.floatingBarEl.querySelector('#fb-next')?.addEventListener('click', () => {
-      if (!wb) return;
-      const tgt = this.witness.nextTarget(this.activeSystem);
-      if (tgt) {
-        this.witness.enabled = true;
-        wb.cameraDirector.state.aimId = tgt.id;
-      }
-      this.renderFloatingBar();
-    });
-    this.floatingBarEl.querySelector('#fb-atlas')?.addEventListener('click', () => this.setAtlasOpen(!this.isAtlasOpen));
-    this.floatingBarEl.querySelector('#fb-sound')?.addEventListener('click', () => {
-      this.audio.toggle();
-      this.renderFloatingBar();
+    this.floatingBarEl.querySelector('#fb-maps')?.addEventListener('click', () => {
+      this.activeMapPopover = 'menu';
+      this.interfaceController.openTool('maps');
     });
     this.floatingBarEl.querySelector('#fb-overview')?.addEventListener('click', () => {
-      if (!wb) return;
-      wb.cameraDirector.state.aimId = null;
-      wb.cameraDirector.state.anchorId = null;
-      wb.camera.position.set(0, 75, 130);
-      wb.controls.target.set(0, 0, 0);
+      if (isCanon && this.callbacks.onCanonOverview) {
+        this.callbacks.onCanonOverview();
+      } else if (wb) {
+        wb.cameraDirector.state.aimId = null;
+        wb.cameraDirector.state.anchorId = null;
+        wb.camera.position.set(0, 75, 130);
+        wb.controls.target.set(0, 0, 0);
+      }
     });
-    this.floatingBarEl.querySelector('#fb-png')?.addEventListener('click', () => wb?.capturePng());
-    this.floatingBarEl.querySelector('#fb-edit')?.addEventListener('click', () => this.setEditOpen(true));
-    this.floatingBarEl.querySelector('#fb-hide')?.addEventListener('click', () => this.setFloatingBarOpen(false));
+    this.floatingBarEl.querySelector('#fb-telemetry')?.addEventListener('click', () => {
+      this.interfaceController.openTool('telemetry');
+    });
+    this.floatingBarEl.querySelector('#fb-edit')?.addEventListener('click', () => {
+      this.interfaceController.openTool('studio');
+    });
+    this.floatingBarEl.querySelector('#fb-tools')?.addEventListener('click', () => {
+      this.interfaceController.openTool('palette');
+    });
+    this.floatingBarEl.querySelector('#fb-menu')?.addEventListener('click', () => {
+      this.callbacks.onReturnToMenu?.();
+    });
+    this.floatingBarEl.querySelector('#fb-hide')?.addEventListener('click', () => {
+      this.interfaceController.hideHud();
+    });
   }
 
   private renderPalette(): void {
@@ -678,11 +701,17 @@ export class WorldbuilderEditorOverlay {
         <button id="wb-pal-close" type="button" style="background:#111827;color:#cbd5e1;border:1px solid #334155;border-radius:4px;padding:2px 8px;cursor:pointer;">Esc</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-        <button id="wb-cmd-float" type="button" class="wb-btn">Floating Bar (B)</button>
-        <button id="wb-cmd-edit" type="button" class="wb-btn">Production Authoring (E)</button>
-        <button id="wb-cmd-hud" type="button" class="wb-btn">Fallenstar HUD (H)</button>
-        <a href="./draxis.html" class="wb-btn" style="text-decoration:none;">DRAXIS Archive (65)</a>
-        <button id="wb-cmd-png" type="button" class="wb-btn">Capture Clean PNG</button>
+        <button id="wb-cmd-edit" type="button" class="wb-btn">Studio (E)</button>
+        <button id="wb-cmd-maps" type="button" class="wb-btn">Map Library</button>
+        <button id="wb-cmd-atlas" type="button" class="wb-btn">Atlas (M)</button>
+        <button id="wb-cmd-2d" type="button" class="wb-btn">2D Map</button>
+        <button id="wb-cmd-2nd" type="button" class="wb-btn">2nd View</button>
+        <button id="wb-cmd-crosshair" type="button" class="wb-btn">Crosshair</button>
+        <button id="wb-cmd-witness" type="button" class="wb-btn">${this.witness.enabled ? 'Witness: ON' : 'Witness'}</button>
+        <button id="wb-cmd-sound" type="button" class="wb-btn">${this.audio.enabled ? 'Sound: ON' : 'Sound: OFF'}</button>
+        <button id="wb-cmd-hud" type="button" class="wb-btn">Telemetry</button>
+        <a href="./draxis.html" class="wb-btn" style="text-decoration:none;">DRAXIS (65)</a>
+        <button id="wb-cmd-png" type="button" class="wb-btn">Capture PNG</button>
       </div>
       <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">Switch Star System / Showcase Location:</div>
       <div style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;">
@@ -694,13 +723,39 @@ export class WorldbuilderEditorOverlay {
       </div>
     `;
     this.paletteEl.querySelectorAll('.wb-btn').forEach((b) => {
-      (b as HTMLElement).style.cssText += 'background:#111827;color:#e2e8f0;border:1px solid #263244;border-radius:4px;padding:5px 9px;font-size:12px;cursor:pointer;';
+      (b as HTMLElement).style.cssText += 'background:#111827;color:#e2e8f0;border:1px solid #263244;border-radius:4px;padding:6px 10px;font-size:12px;cursor:pointer;';
     });
-    this.paletteEl.querySelector('#wb-pal-close')?.addEventListener('click', () => this.setPaletteOpen(false));
-    this.paletteEl.querySelector('#wb-cmd-float')?.addEventListener('click', () => { this.setPaletteOpen(false); this.setFloatingBarOpen(true); });
-    this.paletteEl.querySelector('#wb-cmd-edit')?.addEventListener('click', () => this.setEditOpen(true));
-    this.paletteEl.querySelector('#wb-cmd-hud')?.addEventListener('click', () => { this.setPaletteOpen(false); this.callbacks.onToggleFallenstarHud(); });
-    this.paletteEl.querySelector('#wb-cmd-png')?.addEventListener('click', () => { this.setPaletteOpen(false); this.getWbScene()?.capturePng(); });
+    this.paletteEl.querySelector('#wb-pal-close')?.addEventListener('click', () => this.interfaceController.closeTool('palette'));
+    this.paletteEl.querySelector('#wb-cmd-edit')?.addEventListener('click', () => this.interfaceController.openTool('studio'));
+    this.paletteEl.querySelector('#wb-cmd-maps')?.addEventListener('click', () => {
+      this.activeMapPopover = 'menu';
+      this.interfaceController.openTool('maps');
+    });
+    this.paletteEl.querySelector('#wb-cmd-atlas')?.addEventListener('click', () => this.interfaceController.openTool('atlas'));
+    this.paletteEl.querySelector('#wb-cmd-2d')?.addEventListener('click', () => this.interfaceController.openTool('emergency_2d'));
+    this.paletteEl.querySelector('#wb-cmd-2nd')?.addEventListener('click', () => this.interfaceController.openTool('secondary_view'));
+    this.paletteEl.querySelector('#wb-cmd-crosshair')?.addEventListener('click', () => this.setPrecisionCrosshair(true));
+    this.paletteEl.querySelector('#wb-cmd-witness')?.addEventListener('click', () => {
+      this.witness.enabled = !this.witness.enabled;
+      const wb = this.getWbScene();
+      if (!this.witness.enabled && wb) {
+        wb.cameraDirector.state.aimId = null;
+        wb.cameraDirector.state.anchorId = null;
+      } else if (wb) {
+        const tgt = this.witness.nextTarget(this.activeSystem);
+        if (tgt) wb.cameraDirector.state.aimId = tgt.id;
+      }
+      this.renderPalette();
+    });
+    this.paletteEl.querySelector('#wb-cmd-sound')?.addEventListener('click', () => {
+      this.audio.toggle();
+      this.renderPalette();
+    });
+    this.paletteEl.querySelector('#wb-cmd-hud')?.addEventListener('click', () => this.interfaceController.openTool('telemetry'));
+    this.paletteEl.querySelector('#wb-cmd-png')?.addEventListener('click', () => {
+      this.interfaceController.closeTool('palette');
+      this.getWbScene()?.capturePng();
+    });
     this.paletteEl.querySelectorAll('.wb-sys-jump').forEach((b) => {
       b.addEventListener('click', () => {
         this.setPaletteOpen(false);
@@ -955,7 +1010,6 @@ export class WorldbuilderEditorOverlay {
       b.addEventListener('click', () => {
         this.cgState.workspace = (b as HTMLElement).dataset.ws as WorkspaceModeId;
         this.renderEditPanel();
-        this.renderCommandDock();
       });
     });
 
@@ -1295,8 +1349,8 @@ export class WorldbuilderEditorOverlay {
         shortLabel: '2nd View',
         category: 'view',
         execute: () => {
-          this.isSecondaryOpen = !this.isSecondaryOpen;
-          this.renderSecondaryViewport();
+          if (this.isSecondaryOpen) this.interfaceController.closeTool('secondary_view');
+          else this.interfaceController.openTool('secondary_view');
         },
       },
       {
@@ -1305,8 +1359,8 @@ export class WorldbuilderEditorOverlay {
         shortLabel: '2D Map',
         category: 'view',
         execute: () => {
-          this.isEmergency2DOpen = !this.isEmergency2DOpen;
-          this.renderEmergency2DMap();
+          if (this.isEmergency2DOpen) this.interfaceController.closeTool('emergency_2d');
+          else this.interfaceController.openTool('emergency_2d');
         },
       },
       {
@@ -1314,7 +1368,7 @@ export class WorldbuilderEditorOverlay {
         label: 'Pure Observation',
         shortLabel: 'Pure View',
         category: 'view',
-        execute: () => this.setPureObservation(true),
+        execute: () => this.interfaceController.hideHud(),
       },
       {
         id: 'fork_map',
@@ -1340,41 +1394,19 @@ export class WorldbuilderEditorOverlay {
     this.cgState.representation = spec.preferredRepresentation;
     this.showToast(`Lens: ${spec.label} (data unchanged)`);
     if (this.isEditOpen) this.renderEditPanel();
-    this.renderCommandDock();
-  }
-
-  private setPureObservation(enabled: boolean): void {
-    this.isPureObservation = enabled;
-    if (enabled) {
-      this.setEditOpen(false);
-      this.setPaletteOpen(false);
-      this.setFloatingBarOpen(false);
-      this.setAtlasOpen(false);
-      this.isSecondaryOpen = false;
-      this.renderSecondaryViewport();
-      this.mapBarEl.style.display = 'none';
-      this.mapPopoverEl.style.display = 'none';
-      this.commandDockEl.style.display = 'none';
-      this.obsRecoverEl.style.display = 'inline-flex';
-      this.callbacks.onCloseAllUi();
-    } else {
-      this.mapBarEl.style.display = 'flex';
-      this.commandDockEl.style.display = 'flex';
-      this.obsRecoverEl.style.display = 'none';
-      this.renderCommandDock();
-    }
   }
 
   private setPrecisionCrosshair(enabled: boolean): void {
     this.cgState.precisionCrosshair = enabled;
     this.touchEngine.setPrecisionPlacementMode(enabled);
     if (!enabled) {
-      this.crosshairEl.style.display = 'none';
+      this.setElementActive(this.crosshairEl, false, 'flex');
       this.crosshairEl.innerHTML = '';
       return;
     }
+    this.interfaceController.openTool('crosshair');
     const snapped = snapPositionToGrid([10, 0, 10], this.cgState.snapGridSize);
-    this.crosshairEl.style.display = 'flex';
+    this.setElementActive(this.crosshairEl, true, 'flex');
     this.crosshairEl.innerHTML = `
       <div class="cg-reticle">+</div>
       <div class="cg-crosshair-bar">
@@ -1406,16 +1438,15 @@ export class WorldbuilderEditorOverlay {
     });
     this.crosshairEl.querySelector('#cg-ch-cancel')?.addEventListener('click', () => {
       this.setPrecisionCrosshair(false);
+      this.interfaceController.closeTool('crosshair');
     });
   }
 
   private renderSecondaryViewport(): void {
     if (!this.isSecondaryOpen) {
-      this.secondaryViewportEl.style.display = 'none';
       this.secondaryViewportEl.innerHTML = '';
       return;
     }
-    this.secondaryViewportEl.style.display = 'block';
     this.secondaryViewportEl.innerHTML = renderSecondaryViewportHtml(
       this.activeSystem,
       this.store.list(),
@@ -1423,8 +1454,7 @@ export class WorldbuilderEditorOverlay {
       this.cgState,
     );
     this.secondaryViewportEl.querySelector('#cg-sv-close')?.addEventListener('click', () => {
-      this.isSecondaryOpen = false;
-      this.renderSecondaryViewport();
+      this.interfaceController.closeTool('secondary_view');
     });
     this.secondaryViewportEl.querySelector('#cg-sv-mode')?.addEventListener('click', () => {
       this.cgState.secondaryViewMode =
@@ -1435,11 +1465,9 @@ export class WorldbuilderEditorOverlay {
 
   private renderEmergency2DMap(): void {
     if (!this.isEmergency2DOpen) {
-      this.emergencyMapEl.style.display = 'none';
       this.emergencyMapEl.innerHTML = '';
       return;
     }
-    this.emergencyMapEl.style.display = 'flex';
     this.emergencyMapEl.innerHTML = renderEmergency2DMapHtml(
       this.activeSystem,
       this.selectedId,
@@ -1447,8 +1475,7 @@ export class WorldbuilderEditorOverlay {
       this.cgState.explicitRoutes,
     );
     this.emergencyMapEl.querySelector('#cg-emg-restore3d')?.addEventListener('click', () => {
-      this.isEmergency2DOpen = false;
-      this.renderEmergency2DMap();
+      this.interfaceController.closeTool('emergency_2d');
       this.showToast('Restored 3D Viewport');
     });
     this.emergencyMapEl.querySelector('#cg-emg-save')?.addEventListener('click', () => {
@@ -1474,73 +1501,6 @@ export class WorldbuilderEditorOverlay {
         this.selectedId = (el as HTMLElement).dataset.id!;
         this.renderEmergency2DMap();
       });
-    });
-  }
-
-  private renderCommandDock(): void {
-    if (this.isPureObservation) {
-      this.commandDockEl.style.display = 'none';
-      return;
-    }
-    this.commandDockEl.style.display = 'flex';
-    this.commandDockEl.classList.toggle('left-handed', this.cgState.leftHanded);
-    const favs = this.commandRegistry.listFavorites();
-    this.commandDockEl.innerHTML = `
-      ${favs.map((c) => `<button class="wb-dock-btn" data-cid="${c.id}" type="button">${c.shortLabel}</button>`).join('')}
-      <button id="cg-dock-actions" class="wb-dock-btn" type="button">Actions</button>
-      <button id="cg-dock-hand" class="wb-dock-btn" type="button">${this.cgState.leftHanded ? 'Right-Hand' : 'Left-Hand'}</button>
-    `;
-    this.commandDockEl.querySelectorAll('.wb-dock-btn[data-cid]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const cid = (b as HTMLElement).dataset.cid!;
-        this.commandRegistry.execute(cid, this.activeSystem.isCanon);
-      });
-    });
-    this.commandDockEl.querySelector('#cg-dock-actions')?.addEventListener('click', () => {
-      this.openContextMenu();
-    });
-    this.commandDockEl.querySelector('#cg-dock-hand')?.addEventListener('click', () => {
-      this.cgState.leftHanded = !this.cgState.leftHanded;
-      this.renderCommandDock();
-    });
-  }
-
-  private openContextMenu(): void {
-    const isVisible = this.contextMenuEl.style.display === 'flex';
-    if (isVisible) {
-      this.contextMenuEl.style.display = 'none';
-      return;
-    }
-    this.contextMenuEl.style.display = 'flex';
-    this.contextMenuEl.innerHTML = `
-      <div class="wb-pop-title">Contextual Actions (${this.selectedId || this.activeSystem.name})</div>
-      <button id="cg-ctx-inspect" class="wb-bar-btn" type="button">Inspect Selected</button>
-      <button id="cg-ctx-fork" class="wb-bar-btn" type="button">Create Living Map Fork</button>
-      <button id="cg-ctx-lens" class="wb-bar-btn" type="button">Cycle Spatial Lens (${this.cgState.activeLens})</button>
-      <button id="cg-ctx-sk" class="wb-bar-btn" type="button">Star Knife Prompt</button>
-      <button id="cg-ctx-close" class="wb-bar-btn" type="button">Close</button>
-    `;
-    this.contextMenuEl.querySelector('#cg-ctx-inspect')?.addEventListener('click', () => {
-      this.contextMenuEl.style.display = 'none';
-      this.cgState.workspace = 'inspect';
-      this.setEditOpen(true);
-    });
-    this.contextMenuEl.querySelector('#cg-ctx-fork')?.addEventListener('click', () => {
-      this.contextMenuEl.style.display = 'none';
-      this.commandRegistry.execute('fork_map', false);
-    });
-    this.contextMenuEl.querySelector('#cg-ctx-lens')?.addEventListener('click', () => {
-      const order: SpatialLensId[] = ['geographic', 'historical', 'tactical', 'infrastructure', 'canon', 'production'];
-      const next = order[(order.indexOf(this.cgState.activeLens) + 1) % order.length];
-      this.applySpatialLens(next);
-      this.contextMenuEl.style.display = 'none';
-    });
-    this.contextMenuEl.querySelector('#cg-ctx-sk')?.addEventListener('click', () => {
-      this.contextMenuEl.style.display = 'none';
-      this.openStarKnifePrompt(this.activeSystem.stars[0]?.id || 'star_primary');
-    });
-    this.contextMenuEl.querySelector('#cg-ctx-close')?.addEventListener('click', () => {
-      this.contextMenuEl.style.display = 'none';
     });
   }
 

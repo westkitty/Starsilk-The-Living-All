@@ -6,6 +6,15 @@ import type { StarSystemDefinition } from './types';
 import type { WorkspaceModeId, SpatialLensId } from '../cartographer/commandRegistry';
 import type { CartographerFieldbookStore } from '../cartographer/fieldbook';
 import type { QualityPresetId } from '../cartographer/renderGovernor';
+import { InterfaceController } from '../cartographer/interfaceController';
+
+export interface WorldbuilderControllerOptions {
+  interfaceController?: InterfaceController;
+  getCanonPlayback?: () => { playing: boolean; speed: number };
+  onToggleCanonPlay?: () => void;
+  onCanonOverview?: () => void;
+  onSetTelemetryVisible?: (visible: boolean) => void;
+}
 
 /**
  * Bridges the canonical Fallenstar Prime simulator (OrbitalScene) with
@@ -27,6 +36,7 @@ export class WorldbuilderController {
     private readonly onToggleCanonHud: () => void,
     private readonly onHideCanonHud: () => void,
     private readonly onReturnToMenu?: () => void,
+    options: WorldbuilderControllerOptions = {},
   ) {
     this.activeSystem = this.store.get('fallenstar_prime_canon')!;
     this.editor = new WorldbuilderEditorOverlay(
@@ -62,7 +72,12 @@ export class WorldbuilderController {
         onToggleFallenstarHud: () => this.onToggleCanonHud(),
         onCloseAllUi: () => this.onHideCanonHud(),
         onReturnToMenu: () => this.onReturnToMenu?.(),
+        getCanonPlayback: options.getCanonPlayback,
+        onToggleCanonPlay: options.onToggleCanonPlay,
+        onCanonOverview: options.onCanonOverview,
+        onSetTelemetryVisible: options.onSetTelemetryVisible,
       },
+      options.interfaceController,
     );
   }
 
@@ -113,6 +128,9 @@ export class WorldbuilderController {
       });
       this.wbScene.setOnStarLongPress((starId) => {
         this.editor.openStarKnifePrompt(starId);
+      });
+      this.wbScene.setOnEntitySpawned((entityId) => {
+        this.editor.notifyEntitySpawned(entityId);
       });
     }
     this.wbScene.mount();

@@ -59,21 +59,6 @@ body,
   pointer-events: none;
 }
 
-.hud-restore-btn {
-  display: none;
-  position: fixed;
-  top: 14px;
-  right: 18px;
-  z-index: 20;
-  pointer-events: auto;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.36);
-}
-
-.hud-layer.hud-hidden .hud-restore-btn {
-  display: inline-flex;
-  align-items: center;
-}
-
 .hud-header,
 .telemetry-panel,
 .hud-dock {
@@ -735,33 +720,12 @@ input[type='range'] {
   border-radius: 999px;
 }
 
-#wb-map-bar {
-  position: fixed;
-  top: 14px;
-  left: 18px;
-  z-index: 45;
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  max-width: calc(100vw - 140px);
-  padding: 5px 8px;
-  border-radius: 10px;
-  background: rgba(9, 12, 20, 0.86);
-  border: 1px solid rgba(125, 211, 252, 0.22);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(125, 211, 252, 0.12);
-}
-
 .wb-bar-btn,
 .wb-bar-select {
-  min-height: 28px;
-  height: 28px;
-  padding: 3px 9px;
+  min-height: 36px;
+  padding: 4px 10px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   background: rgba(17, 24, 39, 0.9);
   color: #e2e8f0;
@@ -770,8 +734,8 @@ input[type='range'] {
 }
 
 .wb-bar-select {
-  max-width: 210px;
-  padding: 2px 8px;
+  max-width: 100%;
+  padding: 4px 8px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -783,21 +747,7 @@ input[type='range'] {
   justify-content: center;
 }
 
-body.fallenstar-hud-open #wb-map-bar,
-body.fallenstar-hud-open #wb-command-dock,
-body.fallenstar-hud-open #wb-map-popover,
-body.fallenstar-hud-open #wb-context-menu {
-  display: none !important;
-}
-
 @media (min-width: 641px) {
-  body.wb-studio-open .hud-restore-btn {
-    display: none !important;
-  }
-  body.wb-studio-open #wb-command-dock:not(.left-handed) {
-    left: calc((100vw - 384px) / 2);
-    max-width: calc(100vw - 404px);
-  }
   body.wb-studio-open #wb-emergency-map {
     right: 384px;
   }
@@ -805,14 +755,15 @@ body.fallenstar-hud-open #wb-context-menu {
 
 #wb-map-popover {
   position: fixed;
-  top: 56px;
-  left: 18px;
+  bottom: max(72px, calc(env(safe-area-inset-bottom) + 58px));
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 46;
   pointer-events: auto;
   display: none;
   flex-direction: column;
   gap: 8px;
-  width: min(310px, calc(100vw - 36px));
+  width: min(340px, calc(100vw - 24px));
   padding: 12px;
   border-radius: 10px;
   background: rgba(9, 13, 22, 0.95);
@@ -887,63 +838,44 @@ body.fallenstar-hud-open #wb-context-menu {
   color: #6ee7b7;
 }
 
-#wb-command-dock {
+#starsilk-show-hud {
+  display: none;
   position: fixed;
   bottom: max(14px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  z-index: 44;
-  pointer-events: auto;
-  display: flex;
+  z-index: 48;
+  min-height: 48px;
+  min-width: 112px;
+  padding: 0 20px;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.72);
+  color: #e2e8f0;
+  border: 1px solid rgba(125, 211, 252, 0.3);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+body[data-ui-foreground="workspace"][data-ui-mode="hidden"] #starsilk-show-hud {
+  display: inline-flex;
+}
+
+#wb-floating-bar {
+  max-width: calc(100vw - 24px);
   flex-wrap: wrap;
   justify-content: center;
-  max-width: calc(100vw - 24px);
-  padding: 6px 10px;
-  border-radius: 14px;
-  background: rgba(9, 12, 20, 0.88);
-  border: 1px solid rgba(125, 211, 252, 0.22);
+  bottom: max(14px, env(safe-area-inset-bottom)) !important;
+  z-index: 45;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
-}
-
-#wb-command-dock.left-handed {
-  left: 16px;
-  transform: none;
-  justify-content: flex-start;
-  max-width: min(520px, calc(100vw - 32px));
-}
-
-.wb-dock-btn {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  background: rgba(17, 24, 39, 0.92);
-  color: #e2e8f0;
-  border: 1px solid rgba(51, 65, 85, 0.85);
-  cursor: pointer;
-}
-
-#wb-obs-recover {
-  display: none;
-  position: fixed;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  right: max(16px, env(safe-area-inset-right));
-  z-index: 48;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 8px 14px;
-  border-radius: 999px;
-  background: rgba(9, 12, 20, 0.78);
-  color: #7dd3fc;
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  pointer-events: auto;
-  cursor: pointer;
 }
 
 #wb-context-menu {
@@ -1040,19 +972,9 @@ body.fallenstar-hud-open #wb-context-menu {
 }
 
 @media (max-width: 640px) {
-  #wb-map-bar {
-    top: 8px;
-    left: 8px;
-    max-width: calc(100vw - 16px);
-  }
-  #wb-command-dock {
-    bottom: 8px;
-    padding: 4px 6px;
-    gap: 4px;
-  }
-  .wb-dock-btn {
-    padding: 6px 9px;
-    font-size: 11px;
+  #wb-floating-bar {
+    border-radius: 16px !important;
+    padding: 8px 10px !important;
   }
   #wb-secondary-viewport {
     display: none !important;
@@ -1072,14 +994,12 @@ body.fallenstar-hud-open #wb-context-menu {
    THE THRESHOLD — Application Entrance & Navigation
    ========================================================================== */
 
-body.threshold-active #wb-map-bar,
-body.threshold-active #wb-command-dock,
 body.threshold-active #wb-map-popover,
 body.threshold-active #wb-context-menu,
-body.threshold-active #wb-obs-recover,
+body.threshold-active #starsilk-show-hud,
+body.threshold-active #wb-floating-bar,
 body.threshold-active #wb-overlay-root,
-body.threshold-active #hud-layer,
-body.threshold-active .hud-restore-btn {
+body.threshold-active #hud-layer {
   display: none !important;
   pointer-events: none !important;
 }

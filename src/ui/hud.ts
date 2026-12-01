@@ -23,6 +23,7 @@ export interface HudCallbacks {
   onToggleFeedstockCut: () => void;
   onScrubKeyframe: (index: number) => void;
   onReplayFinalSeam: () => void;
+  onDismissTelemetry?: () => void;
 }
 
 interface PipelineRowRefs {
@@ -124,8 +125,7 @@ export class HudController {
 
   private renderShell(): void {
     this.root.innerHTML = `
-      <div class="hud-layer hud-hidden" id="hud-layer">
-        <button id="btn-show-hud" class="hud-restore-btn" aria-label="Show HUD">Show HUD (H)</button>
+      <div class="hud-layer hud-hidden" id="hud-layer" aria-hidden="true" inert>
 
         <header class="hud-header hud-collapsible">
           <div class="title-block">
@@ -399,8 +399,13 @@ export class HudController {
       this.collapseBtn.setAttribute('aria-expanded', String(!this.isPanelCollapsed));
     });
 
-    this.root.querySelector('#btn-hide-hud')!.addEventListener('click', () => this.toggleHud());
-    this.root.querySelector('#btn-show-hud')!.addEventListener('click', () => this.toggleHud());
+    this.root.querySelector('#btn-hide-hud')!.addEventListener('click', () => {
+      if (this.callbacks.onDismissTelemetry) {
+        this.callbacks.onDismissTelemetry();
+      } else {
+        this.setHudVisible(false);
+      }
+    });
 
     this.canonBtn.addEventListener('click', () => this.openCanonModal());
     this.closeCanonBtn.addEventListener('click', () => this.closeCanonModal());
@@ -613,16 +618,19 @@ export class HudController {
     this.scrubbedKeyframe = null;
   }
 
+  public isVisible(): boolean {
+    return !this.isHudHidden;
+  }
+
   public toggleHud(): void {
-    this.isHudHidden = !this.isHudHidden;
-    this.hudLayer.classList.toggle('hud-hidden', this.isHudHidden);
-    document.body.classList.toggle('fallenstar-hud-open', !this.isHudHidden);
+    this.setHudVisible(this.isHudHidden);
   }
 
   public setHudVisible(visible: boolean): void {
     this.isHudHidden = !visible;
     this.hudLayer.classList.toggle('hud-hidden', this.isHudHidden);
-    document.body.classList.toggle('fallenstar-hud-open', !this.isHudHidden);
+    this.hudLayer.setAttribute('aria-hidden', String(this.isHudHidden));
+    (this.hudLayer as HTMLElement & { inert: boolean }).inert = this.isHudHidden;
   }
 
   public update(

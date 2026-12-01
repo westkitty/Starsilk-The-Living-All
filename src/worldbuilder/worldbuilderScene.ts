@@ -92,6 +92,7 @@ export class WorldbuilderScene {
 
   private onTransformCommitted?: (id: string, pos: [number, number, number], rotDeg: [number, number, number], scale: number) => void;
   private onStarLongPress?: (starId: string) => void;
+  private onEntitySpawned?: (entityId: string) => void;
 
   // Long-press detection state
   private pressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -321,6 +322,10 @@ export class WorldbuilderScene {
     this.onStarLongPress = cb;
   }
 
+  public setOnEntitySpawned(cb: (entityId: string) => void): void {
+    this.onEntitySpawned = cb;
+  }
+
   public setRenderProfile(profileId: LivingAllRenderProfileId): void {
     this.renderProfile = profileId;
     applyRenderProfile(profileId, this.renderer, this.scene, this.ambientLight);
@@ -460,6 +465,7 @@ export class WorldbuilderScene {
     const effect = new WorldbuilderCausalEffect(e.effectColor || '#38bdf8');
     this.scene.add(visual.group, effect.worldGroup);
     this.entities.set(e.id, { cfg: e, visual, effect });
+    this.onEntitySpawned?.(e.id);
   }
 
   /**
