@@ -1716,3 +1716,10 @@ a:focus-visible {
   outline: 2px solid rgba(125, 211, 252, 0.78);
   outline-offset: 2px;
 }
+
+#canvas-host canvas,
+#wb-canvas-host canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
