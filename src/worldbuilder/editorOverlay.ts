@@ -49,11 +49,17 @@ export class WorldbuilderEditorOverlay {
   private atlasModalEl: HTMLElement;
   private editPanelEl: HTMLElement;
   private aspectFrameEl: HTMLElement;
+  private mapBarEl: HTMLElement;
+  private mapPopoverEl: HTMLElement;
+  private toastEl: HTMLElement;
 
   private isEditOpen = false;
   private isPaletteOpen = false;
   private isFloatingBarOpen = false;
   private isAtlasOpen = false;
+  private isMapBarCollapsed = false;
+  private activeMapPopover: 'none' | 'new' | 'saveas' = 'none';
+  private toastTimer: number | null = null;
   private selectedId: string | null = null;
   private activeSystem: LivingAllExtendedSystem;
   public readonly undoStack = new UndoRedoStack();
@@ -104,8 +110,20 @@ export class WorldbuilderEditorOverlay {
     this.editPanelEl.style.cssText =
       'display:none;position:fixed;top:12px;right:12px;bottom:12px;width:360px;background:rgba(10,14,22,0.94);border:1px solid #1e293b;border-radius:8px;padding:12px;pointer-events:auto;overflow-y:auto;flex-direction:column;gap:10px;font-size:12px;';
 
+    this.mapBarEl = document.createElement('div');
+    this.mapBarEl.id = 'wb-map-bar';
+
+    this.mapPopoverEl = document.createElement('div');
+    this.mapPopoverEl.id = 'wb-map-popover';
+
+    this.toastEl = document.createElement('div');
+    this.toastEl.id = 'wb-map-toast';
+
     this.container.append(
       this.aspectFrameEl,
+      this.mapBarEl,
+      this.mapPopoverEl,
+      this.toastEl,
       this.floatingBarEl,
       this.starKnifeEl,
       this.atlasModalEl,
@@ -113,6 +131,7 @@ export class WorldbuilderEditorOverlay {
       this.editPanelEl,
     );
     hostEl.appendChild(this.container);
+    this.renderMapBar();
     this.bindGlobalKeys();
   }
 
@@ -152,6 +171,7 @@ export class WorldbuilderEditorOverlay {
   public setActiveSystem(sys: StarSystemDefinition): void {
     this.activeSystem = sys as LivingAllExtendedSystem;
     this.selectedId = sys.bodies[0]?.id || sys.entities[0]?.id || sys.stars[0]?.id || null;
+    this.renderMapBar();
     if (this.isEditOpen) this.renderEditPanel();
     if (this.isPaletteOpen) this.renderPalette();
     if (this.isFloatingBarOpen) this.renderFloatingBar();
@@ -174,6 +194,7 @@ export class WorldbuilderEditorOverlay {
       this.renderEditPanel();
       if (this.selectedId) wb?.selectObject(this.selectedId);
     }
+    this.renderMapBar();
   }
 
   public setPaletteOpen(open: boolean): void {
@@ -193,9 +214,194 @@ export class WorldbuilderEditorOverlay {
     this.setPaletteOpen(false);
     this.setFloatingBarOpen(false);
     this.setAtlasOpen(false);
+    this.activeMapPopover = 'none';
+    this.renderMapPopover();
     this.starKnifeEl.style.display = 'none';
     this.aspectFrameEl.style.display = 'none';
     this.callbacks.onCloseAllUi();
+  }
+
+  private showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.style.display = 'block';
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.style.display = 'none';
+      this.toastTimer = null;
+    }, 2600);
+  }
+
+  private renderMapBar(): void {
+    if (this.isMapBarCollapsed) {
+      this.mapBarEl.innerHTML = `
+        <button id="wb-bar-expand-btn" class="wb-bar-btn" type="button" title="Show Map Controls">Maps ▾</button>
+      `;
+      this.mapBarEl.querySelector('#wb-bar-expand-btn')?.addEventListener('click', () => {
+        this.isMapBarCollapsed = false;
+        this.renderMapBar();
+      });
+      this.renderMapPopover();
+      return;
+    }
+
+    const systems = this.store.list();
+    this.mapBarEl.innerHTML = `
+      <select id="wb-bar-open-select" class="wb-bar-select" title="Open Saved Map or Location" aria-label="Open Map">
+        ${systems
+          .map(
+            (s) =>
+              `<option value="${s.id}" ${s.id === this.activeSystem.id ? 'selected' : ''}>${s.name}${s.isCanon ? ' [CANON]' : ''}</option>`,
+          )
+          .join('')}
+      </select>
+      <button id="wb-bar-new-btn" class="wb-bar-btn" type="button">+ New Map</button>
+      <button id="wb-bar-save-btn" class="wb-bar-btn" type="button">Save</button>
+      <button id="wb-bar-saveas-btn" class="wb-bar-btn" type="button">Save As</button>
+      <label class="wb-bar-btn" style="display:inline-flex;align-items:center;cursor:pointer;">Import<input id="wb-bar-import-file" type="file" accept=".json" style="display:none;"/></label>
+      <button id="wb-bar-export-btn" class="wb-bar-btn" type="button">Export</button>
+      <button id="wb-bar-studio-btn" class="wb-bar-btn" type="button">${this.isEditOpen ? 'Close Studio' : 'Studio'}</button>
+      <button id="wb-bar-collapse-btn" class="wb-bar-btn" type="button" title="Collapse Map Bar">−</button>
+    `;
+
+    this.mapBarEl.querySelector('#wb-bar-open-select')?.addEventListener('change', (e) => {
+      const id = (e.target as HTMLSelectElement).value;
+      const target = this.store.get(id);
+      this.activeMapPopover = 'none';
+      this.renderMapPopover();
+      this.callbacks.onSelectSystem(id);
+      if (target) this.showToast(`Opened "${target.name}"`);
+    });
+
+    this.mapBarEl.querySelector('#wb-bar-new-btn')?.addEventListener('click', () => {
+      this.activeMapPopover = this.activeMapPopover === 'new' ? 'none' : 'new';
+      this.renderMapPopover();
+    });
+
+    this.mapBarEl.querySelector('#wb-bar-save-btn')?.addEventListener('click', () => {
+      if (this.activeSystem.isCanon) {
+        this.activeMapPopover = 'saveas';
+        this.renderMapPopover();
+        this.showToast('Canon map is protected — save as a new map copy');
+        return;
+      }
+      const res = this.store.save(this.activeSystem);
+      if (res.ok) this.showToast(`Saved "${this.activeSystem.name}"`);
+      else this.showToast(res.errors?.[0] || 'Save failed');
+    });
+
+    this.mapBarEl.querySelector('#wb-bar-saveas-btn')?.addEventListener('click', () => {
+      this.activeMapPopover = this.activeMapPopover === 'saveas' ? 'none' : 'saveas';
+      this.renderMapPopover();
+    });
+
+    this.mapBarEl.querySelector('#wb-bar-import-file')?.addEventListener('change', async (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      try {
+        const res = this.store.importPackage(JSON.parse(await file.text()));
+        if (res.ok && res.system) {
+          this.activeMapPopover = 'none';
+          this.renderMapPopover();
+          this.callbacks.onSelectSystem(res.system.id);
+          this.showToast(`Imported "${res.system.name}"`);
+        } else {
+          this.showToast(res.errors[0] || 'Invalid map JSON');
+        }
+      } catch {
+        this.showToast('Failed to parse map JSON');
+      }
+    });
+
+    this.mapBarEl.querySelector('#wb-bar-export-btn')?.addEventListener('click', () => {
+      const pkg = this.store.exportPackage(this.activeSystem.id);
+      if (!pkg) return;
+      const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${this.activeSystem.id}.starsilk.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.showToast(`Exported "${this.activeSystem.name}"`);
+    });
+
+    this.mapBarEl.querySelector('#wb-bar-studio-btn')?.addEventListener('click', () => {
+      this.setEditOpen(!this.isEditOpen);
+      this.renderMapBar();
+    });
+
+    this.mapBarEl.querySelector('#wb-bar-collapse-btn')?.addEventListener('click', () => {
+      this.isMapBarCollapsed = true;
+      this.activeMapPopover = 'none';
+      this.renderMapBar();
+    });
+
+    this.renderMapPopover();
+  }
+
+  private renderMapPopover(): void {
+    if (this.activeMapPopover === 'none' || this.isMapBarCollapsed) {
+      this.mapPopoverEl.style.display = 'none';
+      this.mapPopoverEl.innerHTML = '';
+      return;
+    }
+
+    this.mapPopoverEl.style.display = 'flex';
+    if (this.activeMapPopover === 'new') {
+      const templates = STAR_SYSTEM_TEMPLATES.filter((t) => !t.isCanon);
+      this.mapPopoverEl.innerHTML = `
+        <div class="wb-pop-title">Create New Map</div>
+        <label class="wb-pop-label">Template
+          <select id="wb-pop-tpl" class="wb-bar-select" style="width:100%;">
+            ${templates.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}
+          </select>
+        </label>
+        <label class="wb-pop-label">Map Name
+          <input id="wb-pop-new-name" class="wb-pop-input" type="text" placeholder="Optional custom map name..." />
+        </label>
+        <div class="wb-pop-actions">
+          <button id="wb-pop-create-ok" class="wb-bar-btn" type="button">Create &amp; Open</button>
+          <button id="wb-pop-cancel" class="wb-bar-btn" type="button">Cancel</button>
+        </div>
+      `;
+      this.mapPopoverEl.querySelector('#wb-pop-create-ok')?.addEventListener('click', () => {
+        const tpl = (this.mapPopoverEl.querySelector('#wb-pop-tpl') as HTMLSelectElement).value as StarSystemTemplateId;
+        const customName = (this.mapPopoverEl.querySelector('#wb-pop-new-name') as HTMLInputElement).value.trim() || undefined;
+        const created = this.store.createFromTemplate(tpl, customName);
+        this.activeMapPopover = 'none';
+        this.renderMapPopover();
+        this.callbacks.onSelectSystem(created.id);
+        this.showToast(`Created & opened "${created.name}"`);
+      });
+      this.mapPopoverEl.querySelector('#wb-pop-cancel')?.addEventListener('click', () => {
+        this.activeMapPopover = 'none';
+        this.renderMapPopover();
+      });
+      return;
+    }
+
+    this.mapPopoverEl.innerHTML = `
+      <div class="wb-pop-title">Save Map As</div>
+      <label class="wb-pop-label">New Map Name
+        <input id="wb-pop-saveas-name" class="wb-pop-input" type="text" value="${this.activeSystem.name} Copy" />
+      </label>
+      <div class="wb-pop-actions">
+        <button id="wb-pop-saveas-ok" class="wb-bar-btn" type="button">Save Copy</button>
+        <button id="wb-pop-cancel" class="wb-bar-btn" type="button">Cancel</button>
+      </div>
+    `;
+    this.mapPopoverEl.querySelector('#wb-pop-saveas-ok')?.addEventListener('click', () => {
+      const name = (this.mapPopoverEl.querySelector('#wb-pop-saveas-name') as HTMLInputElement).value.trim() || `${this.activeSystem.name} Copy`;
+      const saved = this.store.saveAs(this.activeSystem, name);
+      this.activeMapPopover = 'none';
+      this.renderMapPopover();
+      this.callbacks.onSelectSystem(saved.id);
+      this.showToast(`Saved as "${saved.name}"`);
+    });
+    this.mapPopoverEl.querySelector('#wb-pop-cancel')?.addEventListener('click', () => {
+      this.activeMapPopover = 'none';
+      this.renderMapPopover();
+    });
   }
 
   public getIsEditOpen(): boolean {
@@ -560,6 +766,7 @@ export class WorldbuilderEditorOverlay {
       const tpl = (el.querySelector('#wb-tpl-select') as HTMLSelectElement).value as StarSystemTemplateId;
       const created = this.store.createFromTemplate(tpl);
       this.callbacks.onSelectSystem(created.id);
+      this.showToast(`Created & opened "${created.name}"`);
     });
     el.querySelector('#wb-dup-sys')?.addEventListener('click', () => {
       const copy = this.store.duplicate(this.activeSystem.id);
@@ -578,7 +785,10 @@ export class WorldbuilderEditorOverlay {
       this.audio.toggle();
       this.renderEditPanel();
     });
-    el.querySelector('#wb-save-sys')?.addEventListener('click', () => { this.store.save(this.activeSystem); });
+    el.querySelector('#wb-save-sys')?.addEventListener('click', () => {
+      const res = this.store.save(this.activeSystem);
+      if (res.ok) this.showToast(`Saved "${this.activeSystem.name}"`);
+    });
     el.querySelector('#wb-saveas-sys')?.addEventListener('click', () => {
       const row = el.querySelector('#wb-saveas-row') as HTMLElement | null;
       if (row) row.style.display = row.style.display === 'flex' ? 'none' : 'flex';
@@ -587,6 +797,7 @@ export class WorldbuilderEditorOverlay {
       const nameInput = el.querySelector('#wb-saveas-name') as HTMLInputElement | null;
       const saved = this.store.saveAs(this.activeSystem, nameInput?.value || `${this.activeSystem.name} Saved`);
       this.callbacks.onSelectSystem(saved.id);
+      this.showToast(`Saved as "${saved.name}"`);
     });
     el.querySelector('#wb-reload-sys')?.addEventListener('click', () => {
       this.callbacks.onReloadSavedSystem();
