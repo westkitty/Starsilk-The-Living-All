@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { createNebulaBackdropTexture } from '../scene/textures';
+import { prefersReducedMotion } from '../livingAll/soundAndLedger';
 import type {
   CelestialBodyConfig,
   SceneEntityConfig,
@@ -64,6 +70,10 @@ export class WorldbuilderScene {
   private destructionStats = { bodiesConsumed: 0, entitiesConsumed: 0, gatesConsumed: 0 };
 
   private ambientLight = new THREE.AmbientLight(0x334155, 0.55);
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
+  private envRenderTarget: THREE.WebGLRenderTarget;
+  private nebulaDome: THREE.Mesh;
   private authoringGroup = new THREE.Group();
   private gridHelper = new THREE.GridHelper(180, 36, 0x334155, 0x1e293b);
   private starfield: THREE.Points;
@@ -126,9 +136,27 @@ export class WorldbuilderScene {
     });
 
     this.scene.background = new THREE.Color(0x03050a);
+    this.envRenderTarget = this.createSpaceEnvironmentMap();
+    this.scene.environment = this.envRenderTarget.texture;
     this.scene.add(this.ambientLight);
+
+    const nebTex = createNebulaBackdropTexture();
+    this.nebulaDome = new THREE.Mesh(
+      new THREE.SphereGeometry(24000, 32, 20),
+      new THREE.MeshBasicMaterial({ map: nebTex, side: THREE.BackSide, depthWrite: false, transparent: true, opacity: 0.72 }),
+    );
+    this.scene.add(this.nebulaDome);
+
     this.starfield = this.buildStarfield();
     this.scene.add(this.starfield);
+
+    const initW = hostEl.clientWidth || window.innerWidth;
+    const initH = Math.max(1, hostEl.clientHeight || window.innerHeight);
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.38, 0.52, 0.86);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
 
     this.authoringGroup.add(this.gridHelper);
     this.authoringGroup.visible = false;
@@ -174,20 +202,51 @@ export class WorldbuilderScene {
     dom.addEventListener('pointercancel', cancel);
   }
 
+  private createSpaceEnvironmentMap(): THREE.WebGLRenderTarget {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x03060d);
+    const warm = new THREE.Mesh(new THREE.SphereGeometry(6, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffd28e }));
+    warm.position.set(24, 6, -12);
+    const azure = new THREE.Mesh(new THREE.SphereGeometry(8, 12, 12), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    azure.position.set(-22, -10, 18);
+    envScene.add(warm, azure);
+    const rt = pmrem.fromScene(envScene, 0.04);
+    warm.geometry.dispose();
+    (warm.material as THREE.Material).dispose();
+    azure.geometry.dispose();
+    (azure.material as THREE.Material).dispose();
+    pmrem.dispose();
+    return rt;
+  }
+
   private buildStarfield(): THREE.Points {
-    const count = 1800;
+    const count = 2400;
     const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const palette = [
+      new THREE.Color(0xe2e8f0),
+      new THREE.Color(0x93c5fd),
+      new THREE.Color(0xfde68a),
+      new THREE.Color(0xfdba74),
+    ];
     for (let i = 0; i < count; i++) {
-      const r = 1200 + Math.random() * 1800;
+      const r = 1400 + Math.random() * 2600;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
       pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       pos[i * 3 + 1] = r * Math.cos(phi);
       pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      const c = palette[i % palette.length];
+      const lum = 0.55 + Math.random() * 0.45;
+      col[i * 3] = c.r * lum;
+      col[i * 3 + 1] = c.g * lum;
+      col[i * 3 + 2] = c.b * lum;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    return new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xcbd5e1, size: 1.4, sizeAttenuation: false }));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return new THREE.Points(geo, new THREE.PointsMaterial({ size: 1.65, sizeAttenuation: false, vertexColors: true }));
   }
 
   public mount(): void {
@@ -205,6 +264,8 @@ export class WorldbuilderScene {
     const w = this.hostEl.clientWidth || window.innerWidth;
     const h = Math.max(1, this.hostEl.clientHeight || window.innerHeight);
     this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -564,7 +625,18 @@ export class WorldbuilderScene {
 
     this.cameraDirector.update(dt, this.camera, this.controls.target, this.resolveWorldPosition);
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+
+    if (collapsed && this.collapseElapsed < 2.0 && !prefersReducedMotion()) {
+      const shake = (1 - this.collapseElapsed / 2.0) * 0.45;
+      this.camera.position.x += (Math.random() - 0.5) * shake;
+      this.camera.position.y += (Math.random() - 0.5) * shake;
+    }
+
+    if (this.renderProfile === 'low_resource') {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render();
+    }
 
     (window as unknown as Record<string, unknown>).__WORLDBUILDER_DEBUG__ = {
       systemId: this.system?.id ?? null,
@@ -779,6 +851,10 @@ export class WorldbuilderScene {
 
   public dispose(): void {
     this.clearSystem();
+    this.envRenderTarget.dispose();
+    this.nebulaDome.geometry.dispose();
+    (this.nebulaDome.material as THREE.Material).dispose();
+    this.composer.dispose();
     this.gridHelper.geometry.dispose();
     (this.gridHelper.material as THREE.Material).dispose();
     this.starfield.geometry.dispose();

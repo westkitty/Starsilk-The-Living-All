@@ -124,6 +124,27 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   const disk = new THREE.Mesh(new THREE.PlaneGeometry(radius * 8.5, radius * 8.5), diskMat);
   disk.rotation.x = -Math.PI / 2 + 0.14;
 
+  const lensingHaloMat = new THREE.MeshBasicMaterial({
+    color: 0x67e8f9,
+    transparent: true,
+    opacity: 0.32,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  // Double-bent gravitational lensing halo (Interstellar-style vertical photon arc)
+  const lensingHalo = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.35, radius * 0.08, 12, 64), lensingHaloMat);
+
+  const jetMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.18,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const polarJet = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.14, radius * 1.4, radius * 9.5, 16, 1, true), jetMat);
+
   const shockMat = new THREE.MeshBasicMaterial({
     color: 0x7dd3fc,
     transparent: true,
@@ -173,7 +194,7 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   const debrisPoints = new THREE.Points(debrisGeo, debrisMat);
   debrisPoints.frustumCulled = false;
 
-  group.add(horizon, disk, shockRing, debrisPoints);
+  group.add(horizon, disk, lensingHalo, polarJet, shockRing, debrisPoints);
 
   let shockAge = 0;
   let burstCursor = 0;
@@ -203,6 +224,8 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
     update(time: number, dt = 0.016) {
       horizonMat.uniforms.uTime.value = time;
       diskMat.uniforms.uTime.value = time;
+      lensingHalo.rotation.y = time * 0.35;
+      polarJet.rotation.y = -time * 0.8;
 
       shockAge += dt;
       if (shockAge < 2.2) {
@@ -234,10 +257,14 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
     dispose() {
       horizon.geometry.dispose();
       disk.geometry.dispose();
+      lensingHalo.geometry.dispose();
+      polarJet.geometry.dispose();
       shockRing.geometry.dispose();
       debrisGeo.dispose();
       horizonMat.dispose();
       diskMat.dispose();
+      lensingHaloMat.dispose();
+      jetMat.dispose();
       shockMat.dispose();
       debrisMat.dispose();
     },

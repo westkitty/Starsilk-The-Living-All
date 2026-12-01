@@ -59,17 +59,18 @@ const STAR_FRAG = `
   }
 
   void main() {
-    vec3 nPos = normalize(vObjPos) * 4.5;
-    float t = uTime * uSpeed * 0.35;
+    vec3 nPos = normalize(vObjPos) * 5.2;
+    float t = uTime * uSpeed * 0.38;
     float g1 = noise(nPos + vec3(t, -t * 0.6, t * 0.3));
-    float g2 = noise(nPos * 2.4 - vec3(t * 0.8, t * 0.4, 0.0));
-    float gran = g1 * 0.65 + g2 * 0.35;
-    float spot = smoothstep(0.24, 0.14, g2);
+    float g2 = noise(nPos * 2.6 - vec3(t * 0.8, t * 0.4, 0.0));
+    float g3 = noise(nPos * 5.4 + vec3(0.0, t * 1.1, -t * 0.5));
+    float gran = g1 * 0.55 + g2 * 0.3 + g3 * 0.15;
+    float spot = smoothstep(0.24, 0.13, g2);
 
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float limb = pow(max(0.05, dot(normalize(vNormal), viewDir)), 0.45);
-    vec3 hot = uColor * (1.25 + gran * 0.65);
-    vec3 col = mix(hot * 0.45, hot, limb) * (1.0 - spot * 0.55);
+    float limb = pow(max(0.04, dot(normalize(vNormal), viewDir)), 0.52);
+    vec3 hot = uColor * (1.35 + gran * 0.72);
+    vec3 col = mix(hot * 0.36, hot, limb) * (1.0 - spot * 0.62);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -95,13 +96,16 @@ export function createStarVisual(cfg: StarConfig): StarVisualRig {
 
   const coronaMat = new THREE.ShaderMaterial({
     uniforms: {
+      uTime: { value: 0 },
       uColor: { value: color },
       uIntensity: { value: cfg.coronaIntensity },
     },
     vertexShader: `
       varying vec3 vNormal;
       varying vec3 vWorldPos;
+      varying vec3 vObjPos;
       void main() {
+        vObjPos = position;
         vNormal = normalize(normalMatrix * normal);
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
@@ -109,14 +113,17 @@ export function createStarVisual(cfg: StarConfig): StarVisualRig {
       }
     `,
     fragmentShader: `
+      uniform float uTime;
       uniform vec3 uColor;
       uniform float uIntensity;
       varying vec3 vNormal;
       varying vec3 vWorldPos;
+      varying vec3 vObjPos;
       void main() {
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float rim = pow(max(0.0, 1.0 - abs(dot(normalize(vNormal), viewDir))), 2.6);
-        gl_FragColor = vec4(uColor * 1.4, rim * 0.65 * uIntensity);
+        float rim = pow(max(0.0, 1.0 - abs(dot(normalize(vNormal), viewDir))), 2.5);
+        float flare = 0.8 + 0.2 * sin(vObjPos.x * 1.3 + uTime * 1.4) * cos(vObjPos.y * 1.7 - uTime * 1.1);
+        gl_FragColor = vec4(uColor * 1.55 * flare, rim * 0.72 * uIntensity);
       }
     `,
     transparent: true,
@@ -125,10 +132,11 @@ export function createStarVisual(cfg: StarConfig): StarVisualRig {
     depthWrite: false,
   });
 
-  const corona = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.28, 36, 24), coronaMat);
-  group.add(corona);
+  const corona = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.32, 36, 24), coronaMat);
+  const prominenceShell = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.14, 32, 20), coronaMat);
+  group.add(corona, prominenceShell);
 
-  const light = new THREE.PointLight(color, 3.2, 0, 0.25);
+  const light = new THREE.PointLight(color, 3.4, 0, 0.22);
   group.add(light);
 
   return {
@@ -138,10 +146,13 @@ export function createStarVisual(cfg: StarConfig): StarVisualRig {
     light,
     update(time: number) {
       photosphereMat.uniforms.uTime.value = time;
+      coronaMat.uniforms.uTime.value = time;
+      prominenceShell.rotation.y = time * 0.08;
     },
     dispose() {
       sphere.geometry.dispose();
       corona.geometry.dispose();
+      prominenceShell.geometry.dispose();
       photosphereMat.dispose();
       coronaMat.dispose();
     },
@@ -172,6 +183,7 @@ const PLANET_FRAG = `
   uniform float uTime;
   uniform vec3 uStarPos;
   uniform float uInhabited;
+  uniform vec3 uAtmoColor;
 
   varying vec3 vObjPos;
   varying vec3 vWorldNormal;
@@ -209,45 +221,92 @@ const PLANET_FRAG = `
     float nVal = fbm(n * 3.4 + seedOff);
     float fine = fbm(n * 9.5 + seedOff * 2.0);
 
-    vec3 albedo = mix(uPrimary, uSecondary, smoothstep(0.35, 0.72, nVal));
+    vec3 albedo = mix(uPrimary, uSecondary, smoothstep(0.32, 0.74, nVal));
+    float seaMask = 0.0;
 
     if (uType == 1) {
-      // Gas giant atmospheric bands + vortex storm
-      float band = sin(n.y * 18.0 + nVal * 4.5 + uTime * 0.05) * 0.5 + 0.5;
-      albedo = mix(uPrimary, uSecondary, band * 0.8 + fine * 0.2);
+      float band = sin(n.y * 20.0 + nVal * 5.0 + uTime * 0.06) * 0.5 + 0.5;
+      float eddy = fbm(vec3(n.x * 6.0, n.y * 14.0, n.z * 6.0 + uTime * 0.04));
+      albedo = mix(uPrimary, uSecondary, band * 0.72 + eddy * 0.28);
     } else if (uType == 0 || uType == 5 || uType == 6) {
-      // Ocean vs landmass
-      float seaMask = step(nVal, uOcean * 0.85);
-      vec3 oceanCol = mix(vec3(0.04, 0.16, 0.34), vec3(0.08, 0.34, 0.52), fine);
+      seaMask = step(nVal, uOcean * 0.85);
+      vec3 oceanCol = mix(vec3(0.03, 0.14, 0.32), vec3(0.08, 0.36, 0.56), fine);
       albedo = mix(albedo, oceanCol, seaMask);
     } else if (uType == 4) {
-      // Volcanic magma fissures
-      float fissure = smoothstep(0.58, 0.74, fine);
-      albedo = mix(uPrimary, vec3(1.0, 0.32, 0.05), fissure);
+      float fissure = smoothstep(0.56, 0.72, fine);
+      albedo = mix(uPrimary, vec3(1.0, 0.35, 0.06), fissure * 1.25);
     }
 
     // Polar ice caps
     float iceMask = smoothstep(1.0 - uIce * 0.85, 1.0 - uIce * 0.45, lat + (fine - 0.5) * 0.18);
-    albedo = mix(albedo, vec3(0.86, 0.94, 1.0), clamp(iceMask, 0.0, 1.0));
+    albedo = mix(albedo, vec3(0.88, 0.95, 1.0), clamp(iceMask, 0.0, 1.0));
 
     // Tectonic / Terraforming Scar overlay
     if (uScar > 0.01) {
       float crack = smoothstep(0.56 - uScar * 0.2, 0.72, fine) * uScar;
-      albedo = mix(albedo, vec3(0.95, 0.18, 0.12), crack * 0.85);
+      albedo = mix(albedo, vec3(0.98, 0.2, 0.12), crack * 0.88);
     }
 
-    vec3 lightDir = normalize(uStarPos - vWorldPos);
-    float ndl = dot(normalize(vWorldNormal), lightDir);
-    float diff = max(0.06, ndl);
+    vec3 N = normalize(vWorldNormal);
+    vec3 L = normalize(uStarPos - vWorldPos);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float ndl = dot(N, L);
+    float diff = max(0.045, ndl);
     vec3 lit = albedo * diff;
+
+    // Blinn-Phong Ocean Sun-Glint
+    if (seaMask > 0.5 && ndl > 0.0) {
+      vec3 H = normalize(L + V);
+      float spec = pow(max(0.0, dot(N, H)), 46.0) * 0.65;
+      lit += vec3(0.9, 0.96, 1.0) * spec;
+    }
+
+    // Rayleigh Terminator Scattering (warm twilight rim)
+    float term = smoothstep(0.24, -0.02, ndl) * smoothstep(-0.26, 0.02, ndl);
+    lit += mix(vec3(0.95, 0.38, 0.16), uAtmoColor, 0.35) * term * 0.22;
 
     // Night-side city lights for inhabited worlds
     if (uInhabited > 0.5 && ndl < 0.08 && nVal > uOcean * 0.85) {
       float city = smoothstep(0.68, 0.78, fine) * smoothstep(0.08, -0.25, ndl);
-      lit += vec3(1.0, 0.78, 0.38) * city * 0.85 * (1.0 - uScar * 0.8);
+      lit += vec3(1.0, 0.78, 0.38) * city * 0.95 * (1.0 - uScar * 0.85);
     }
 
     gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const CLOUD_FRAG = `
+  uniform float uTime;
+  uniform float uCoverage;
+  uniform vec3 uStarPos;
+  varying vec3 vObjPos;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+
+  float hash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float noise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash(i+vec3(0,0,0)), hash(i+vec3(1,0,0)), f.x),
+                   mix(hash(i+vec3(0,1,0)), hash(i+vec3(1,1,0)), f.x), f.y),
+               mix(mix(hash(i+vec3(0,0,1)), hash(i+vec3(1,0,1)), f.x),
+                   mix(hash(i+vec3(0,1,1)), hash(i+vec3(1,1,1)), f.x), f.y), f.z);
+  }
+
+  void main() {
+    vec3 p = normalize(vObjPos) * 4.2 + vec3(uTime * 0.025, 0.0, -uTime * 0.015);
+    float n = noise(p) * 0.6 + noise(p * 2.3) * 0.4;
+    float alpha = smoothstep(1.0 - uCoverage * 0.75, 0.92, n) * 0.65;
+    if (alpha < 0.02) discard;
+
+    vec3 L = normalize(uStarPos - vWorldPos);
+    float diff = max(0.08, dot(normalize(vWorldNormal), L));
+    gl_FragColor = vec4(vec3(0.92, 0.96, 1.0) * diff, alpha);
   }
 `;
 
@@ -280,6 +339,7 @@ export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
       uTime: { value: 0 },
       uStarPos: { value: new THREE.Vector3() },
       uInhabited: { value: cfg.inhabitedLights ? 1 : 0 },
+      uAtmoColor: { value: new THREE.Color(cfg.atmosphereColor) },
     },
     vertexShader: PLANET_VERT,
     fragmentShader: PLANET_FRAG,
@@ -289,16 +349,20 @@ export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
   group.add(surfaceMesh);
 
   let cloudMesh: THREE.Mesh | null = null;
+  let cloudMat: THREE.ShaderMaterial | null = null;
   if (cfg.cloudCoverage > 0.02 && cfg.planetType !== 'gas_giant') {
-    const cMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+    cloudMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uCoverage: { value: cfg.cloudCoverage },
+        uStarPos: { value: new THREE.Vector3() },
+      },
+      vertexShader: PLANET_VERT,
+      fragmentShader: CLOUD_FRAG,
       transparent: true,
-      opacity: Math.min(0.55, cfg.cloudCoverage * 0.45),
-      roughness: 0.9,
       depthWrite: false,
-      wireframe: false,
     });
-    cloudMesh = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.022, 32, 24), cMat);
+    cloudMesh = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.024, 36, 24), cloudMat);
     group.add(cloudMesh);
   }
 
@@ -326,8 +390,8 @@ export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
         varying vec3 vWorldPos;
         void main() {
           vec3 viewDir = normalize(cameraPosition - vWorldPos);
-          float fres = pow(max(0.0, 1.0 - abs(dot(normalize(vNormal), viewDir))), 2.5);
-          gl_FragColor = vec4(uColor, fres * 0.72 * uDensity);
+          float fres = pow(max(0.0, 1.0 - abs(dot(normalize(vNormal), viewDir))), 2.6);
+          gl_FragColor = vec4(uColor * 1.2, fres * 0.78 * uDensity);
         }
       `,
       transparent: true,
@@ -335,11 +399,10 @@ export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
       side: THREE.BackSide,
       depthWrite: false,
     });
-    atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.08, 32, 24), aMat);
+    atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.085, 36, 24), aMat);
     group.add(atmoMesh);
   }
 
-  // Planet-local persistent scar ring (rotates with planet surface)
   const scarMesh = new THREE.Mesh(
     new THREE.RingGeometry(cfg.radius * 1.15, cfg.radius * 1.55, 48),
     new THREE.MeshBasicMaterial({
@@ -372,6 +435,8 @@ export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
       surfaceMat.uniforms.uIce.value = next.iceCoverage;
       surfaceMat.uniforms.uScar.value = next.scarLevel;
       surfaceMat.uniforms.uInhabited.value = next.inhabitedLights ? 1 : 0;
+      surfaceMat.uniforms.uAtmoColor.value.set(next.atmosphereColor);
+      if (cloudMat) cloudMat.uniforms.uCoverage.value = next.cloudCoverage;
       (scarMesh.material as THREE.MeshBasicMaterial).opacity =
         next.scarLevel > 0.5 ? (next.scarLevel - 0.5) * 0.7 : 0;
     },
@@ -379,7 +444,11 @@ export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
       surfaceMat.uniforms.uTime.value = time;
       surfaceMat.uniforms.uStarPos.value.copy(starPos);
       surfaceMesh.rotation.y += dt * currentCfg.rotationSpeed;
-      if (cloudMesh) cloudMesh.rotation.y += dt * (currentCfg.rotationSpeed * 1.35);
+      if (cloudMesh && cloudMat) {
+        cloudMat.uniforms.uTime.value = time;
+        cloudMat.uniforms.uStarPos.value.copy(starPos);
+        cloudMesh.rotation.y += dt * (currentCfg.rotationSpeed * 1.35);
+      }
     },
     dispose() {
       surfaceMesh.geometry.dispose();

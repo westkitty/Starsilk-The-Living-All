@@ -691,3 +691,46 @@ input[type='range'] {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* === AAA Living All Obsidian & Azure Polish === */
+#wb-overlay-root button,
+#wb-overlay-root select,
+#wb-overlay-root input,
+#wb-overlay-root a {
+  transition: background-color 160ms var(--ease-out-expo), border-color 160ms var(--ease-out-expo), transform 120ms ease, box-shadow 160ms var(--ease-out-expo);
+}
+
+#wb-overlay-root button:hover:not(:disabled),
+#wb-overlay-root a:hover {
+  border-color: rgba(56, 189, 248, 0.72) !important;
+  background-color: rgba(15, 29, 48, 0.92) !important;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.16);
+}
+
+#wb-overlay-root button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+#wb-overlay-root button:focus-visible,
+#wb-overlay-root select:focus-visible,
+#wb-overlay-root input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+#wb-floating-bar,
+#wb-starknife-modal,
+#wb-atlas-modal {
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(125, 211, 252, 0.14) !important;
+}
+
+#wb-overlay-root ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+#wb-overlay-root ::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 999px;
+}
