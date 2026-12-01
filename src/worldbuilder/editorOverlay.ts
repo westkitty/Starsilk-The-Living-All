@@ -11,7 +11,16 @@ import type {
   StarSystemDefinition,
   WorldbuilderCoordFrame,
 } from './types';
-import type { ExplorationCameraMode } from './cameraDirector';
+import { RENDER_PROFILES, type LivingAllRenderProfileId } from '../livingAll/renderProfiles';
+import { encodeGlbFileToBase64 } from '../livingAll/assetPersistence';
+import { WitnessModeDirector } from '../livingAll/witnessMode';
+import {
+  loadProductions,
+  saveProduction,
+  type ShotAspectRatio,
+  type StarsilkProduction,
+} from '../livingAll/productionDirector';
+import type { LivingAllExtendedSystem, ZipGateConfig } from '../livingAll/locationTypes';
 
 export interface EditorCallbacks {
   onSelectSystem: (systemId: string) => void;
@@ -22,18 +31,27 @@ export interface EditorCallbacks {
 }
 
 /**
- * Hidden-by-default Worldbuilder Edit Mode & Command Palette.
- * Completely absent (display:none, pointer-events:none) during normal exploration.
+ * Three-state hidden-by-default interface for Starsilk: The Living All:
+ *   1. Pure Observation (default: 0 UI, 0 gizmos, 0 floating bars)
+ *   2. Floating Control Bar ('B' key: Play/Pause, Speed, Witness Mode, Capture, Edit, Hide)
+ *   3. Production Authoring ('E' key or 'K' Command Palette)
  */
 export class WorldbuilderEditorOverlay {
   private container: HTMLElement;
   private paletteEl: HTMLElement;
+  private floatingBarEl: HTMLElement;
+  private starKnifeEl: HTMLElement;
   private editPanelEl: HTMLElement;
+  private aspectFrameEl: HTMLElement;
+
   private isEditOpen = false;
   private isPaletteOpen = false;
+  private isFloatingBarOpen = false;
   private selectedId: string | null = null;
-  private activeSystem: StarSystemDefinition;
+  private activeSystem: LivingAllExtendedSystem;
   public readonly undoStack = new UndoRedoStack();
+  private witness = new WitnessModeDirector();
+  private activeProduction: StarsilkProduction = loadProductions()[0];
 
   constructor(
     hostEl: HTMLElement,
@@ -42,22 +60,42 @@ export class WorldbuilderEditorOverlay {
     initialSystem: StarSystemDefinition,
     private readonly callbacks: EditorCallbacks,
   ) {
-    this.activeSystem = initialSystem;
+    this.activeSystem = initialSystem as LivingAllExtendedSystem;
 
     this.container = document.createElement('div');
     this.container.id = 'wb-overlay-root';
     this.container.style.cssText =
       'position:fixed;inset:0;pointer-events:none;z-index:40;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#e2e8f0;';
 
+    this.aspectFrameEl = document.createElement('div');
+    this.aspectFrameEl.style.cssText =
+      'display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);border:1px dashed rgba(125,211,252,0.55);pointer-events:none;';
+
+    this.floatingBarEl = document.createElement('div');
+    this.floatingBarEl.id = 'wb-floating-bar';
+    this.floatingBarEl.style.cssText =
+      'display:none;position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:rgba(9,13,22,0.92);border:1px solid #334155;border-radius:999px;padding:6px 14px;gap:8px;align-items:center;pointer-events:auto;box-shadow:0 12px 32px rgba(0,0,0,0.65);font-size:12px;';
+
+    this.starKnifeEl = document.createElement('div');
+    this.starKnifeEl.id = 'wb-starknife-modal';
+    this.starKnifeEl.style.cssText =
+      'display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(360px,90vw);background:rgba(12,10,16,0.96);border:1px solid #38bdf8;border-radius:8px;padding:14px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.8);';
+
     this.paletteEl = document.createElement('div');
     this.paletteEl.style.cssText =
-      'display:none;position:fixed;top:14%;left:50%;transform:translateX(-50%);width:min(520px,92vw);background:rgba(10,14,22,0.96);border:1px solid #38bdf8;border-radius:8px;padding:12px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.7);';
+      'display:none;position:fixed;top:14%;left:50%;transform:translateX(-50%);width:min(540px,92vw);background:rgba(10,14,22,0.96);border:1px solid #38bdf8;border-radius:8px;padding:12px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.7);';
 
     this.editPanelEl = document.createElement('div');
     this.editPanelEl.style.cssText =
-      'display:none;position:fixed;top:12px;right:12px;bottom:12px;width:350px;background:rgba(10,14,22,0.94);border:1px solid #1e293b;border-radius:8px;padding:12px;pointer-events:auto;overflow-y:auto;flex-direction:column;gap:10px;font-size:12px;';
+      'display:none;position:fixed;top:12px;right:12px;bottom:12px;width:360px;background:rgba(10,14,22,0.94);border:1px solid #1e293b;border-radius:8px;padding:12px;pointer-events:auto;overflow-y:auto;flex-direction:column;gap:10px;font-size:12px;';
 
-    this.container.append(this.paletteEl, this.editPanelEl);
+    this.container.append(
+      this.aspectFrameEl,
+      this.floatingBarEl,
+      this.starKnifeEl,
+      this.paletteEl,
+      this.editPanelEl,
+    );
     hostEl.appendChild(this.container);
     this.bindGlobalKeys();
   }
@@ -72,9 +110,15 @@ export class WorldbuilderEditorOverlay {
       if (e.key.toLowerCase() === 'e' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         this.setEditOpen(!this.isEditOpen);
-      } else if ((e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey || !e.shiftKey))) {
+      } else if (e.key.toLowerCase() === 'b' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        this.setFloatingBarOpen(!this.isFloatingBarOpen);
+      } else if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
         e.preventDefault();
         this.setPaletteOpen(!this.isPaletteOpen);
+      } else if (e.shiftKey && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        this.openStarKnifePrompt(this.activeSystem.stars[0]?.id || 'star_primary');
       } else if (e.key === 'Escape') {
         this.dismissAll();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && this.isEditOpen) {
@@ -87,10 +131,17 @@ export class WorldbuilderEditorOverlay {
   }
 
   public setActiveSystem(sys: StarSystemDefinition): void {
-    this.activeSystem = sys;
+    this.activeSystem = sys as LivingAllExtendedSystem;
     this.selectedId = sys.bodies[0]?.id || sys.entities[0]?.id || sys.stars[0]?.id || null;
     if (this.isEditOpen) this.renderEditPanel();
     if (this.isPaletteOpen) this.renderPalette();
+    if (this.isFloatingBarOpen) this.renderFloatingBar();
+  }
+
+  public setFloatingBarOpen(open: boolean): void {
+    this.isFloatingBarOpen = open;
+    this.floatingBarEl.style.display = open ? 'flex' : 'none';
+    if (open) this.renderFloatingBar();
   }
 
   public setEditOpen(open: boolean): void {
@@ -115,6 +166,9 @@ export class WorldbuilderEditorOverlay {
   public dismissAll(): void {
     this.setEditOpen(false);
     this.setPaletteOpen(false);
+    this.setFloatingBarOpen(false);
+    this.starKnifeEl.style.display = 'none';
+    this.aspectFrameEl.style.display = 'none';
     this.callbacks.onCloseAllUi();
   }
 
@@ -122,24 +176,131 @@ export class WorldbuilderEditorOverlay {
     return this.isEditOpen;
   }
 
+  public openStarKnifePrompt(_starId: string): void {
+    const isCanon = this.activeSystem.isCanon;
+    const collapsed = Boolean(this.activeSystem.locationMeta?.starCollapsed);
+    this.starKnifeEl.style.display = 'block';
+    this.starKnifeEl.innerHTML = `
+      <div style="font-size:13px;font-weight:700;color:#7dd3fc;margin-bottom:6px;">THE STAR KNIFE — STELLAR EXTRACTION</div>
+      ${isCanon ? `
+        <p style="font-size:12px;color:#fbbf24;margin:6px 0 12px;">
+          Protected Canonical Scenario: The Unfallen Star survives in Fallenstar Prime. Switch to <strong>THE LAST LIGHT</strong> or an experimental copy to pull Starsilk.
+        </p>
+        <button id="sk-cancel" class="wb-b" type="button">Close</button>
+      ` : collapsed ? `
+        <p style="font-size:12px;color:#cbd5e1;margin:6px 0 12px;">
+          Star has collapsed into a persistent Black Hole. System activity is halted.
+        </p>
+        <div style="display:flex;gap:8px;">
+          <button id="sk-restore" class="wb-b" type="button" style="border-color:#38bdf8;">Restore Pre-Collapse Checkpoint</button>
+          <button id="sk-cancel" class="wb-b" type="button">Close</button>
+        </div>
+      ` : `
+        <p style="font-size:12px;color:#cbd5e1;margin:6px 0 12px;">
+          Pulling Starsilk from the stellar center will <strong>immediately</strong> collapse the star into a Black Hole and destroy this system.
+        </p>
+        <div style="display:flex;gap:8px;">
+          <button id="sk-confirm" class="wb-b" type="button" style="background:#3b0d18;border-color:#e11d48;color:#fecdd3;font-weight:700;">PULL STAR SILK</button>
+          <button id="sk-cancel" class="wb-b" type="button">Cancel</button>
+        </div>
+      `}
+    `;
+    this.starKnifeEl.querySelectorAll('.wb-b').forEach((b) => {
+      (b as HTMLElement).style.cssText += 'padding:6px 11px;border-radius:5px;border:1px solid #334155;background:#111827;color:#e2e8f0;cursor:pointer;font-size:12px;';
+    });
+    this.starKnifeEl.querySelector('#sk-cancel')?.addEventListener('click', () => {
+      this.starKnifeEl.style.display = 'none';
+    });
+    this.starKnifeEl.querySelector('#sk-confirm')?.addEventListener('click', () => {
+      const wb = this.getWbScene();
+      if (wb?.triggerStarKnifeCollapse()) {
+        this.store.save(this.activeSystem);
+      }
+      this.starKnifeEl.style.display = 'none';
+      if (this.isEditOpen) this.renderEditPanel();
+    });
+    this.starKnifeEl.querySelector('#sk-restore')?.addEventListener('click', () => {
+      const wb = this.getWbScene();
+      const restored = wb?.restorePreCollapseCheckpoint();
+      if (restored) {
+        this.activeSystem = restored;
+        this.store.save(restored);
+      }
+      this.starKnifeEl.style.display = 'none';
+      if (this.isEditOpen) this.renderEditPanel();
+    });
+  }
+
+  private renderFloatingBar(): void {
+    const wb = this.getWbScene();
+    const pb = wb?.getPlayback() || { playing: true, speed: 1, simTime: 0 };
+    this.floatingBarEl.innerHTML = `
+      <button id="fb-play" class="fb-b" type="button">${pb.playing ? 'Pause' : 'Play'}</button>
+      <button id="fb-witness" class="fb-b" type="button">${this.witness.enabled ? 'Witness: ON' : 'Witness'}</button>
+      <button id="fb-next" class="fb-b" type="button">Next Event</button>
+      <button id="fb-overview" class="fb-b" type="button">Overview</button>
+      <button id="fb-png" class="fb-b" type="button">Capture</button>
+      <button id="fb-edit" class="fb-b" type="button">Edit (E)</button>
+      <button id="fb-hide" class="fb-b" type="button">Hide (Esc)</button>
+    `;
+    this.floatingBarEl.querySelectorAll('.fb-b').forEach((b) => {
+      (b as HTMLElement).style.cssText = 'background:#111827;color:#e2e8f0;border:1px solid #263244;border-radius:999px;padding:4px 10px;font-size:11px;cursor:pointer;';
+    });
+    this.floatingBarEl.querySelector('#fb-play')?.addEventListener('click', () => {
+      wb?.setPlayback(!pb.playing);
+      this.renderFloatingBar();
+    });
+    this.floatingBarEl.querySelector('#fb-witness')?.addEventListener('click', () => {
+      this.witness.enabled = !this.witness.enabled;
+      if (!this.witness.enabled && wb) {
+        wb.cameraDirector.state.aimId = null;
+        wb.cameraDirector.state.anchorId = null;
+      } else if (wb) {
+        const tgt = this.witness.nextTarget(this.activeSystem);
+        if (tgt) wb.cameraDirector.state.aimId = tgt.id;
+      }
+      this.renderFloatingBar();
+    });
+    this.floatingBarEl.querySelector('#fb-next')?.addEventListener('click', () => {
+      if (!wb) return;
+      const tgt = this.witness.nextTarget(this.activeSystem);
+      if (tgt) {
+        this.witness.enabled = true;
+        wb.cameraDirector.state.aimId = tgt.id;
+      }
+      this.renderFloatingBar();
+    });
+    this.floatingBarEl.querySelector('#fb-overview')?.addEventListener('click', () => {
+      if (!wb) return;
+      wb.cameraDirector.state.aimId = null;
+      wb.cameraDirector.state.anchorId = null;
+      wb.camera.position.set(0, 75, 130);
+      wb.controls.target.set(0, 0, 0);
+    });
+    this.floatingBarEl.querySelector('#fb-png')?.addEventListener('click', () => wb?.capturePng());
+    this.floatingBarEl.querySelector('#fb-edit')?.addEventListener('click', () => this.setEditOpen(true));
+    this.floatingBarEl.querySelector('#fb-hide')?.addEventListener('click', () => this.setFloatingBarOpen(false));
+  }
+
   private renderPalette(): void {
     const systems = this.store.list();
     this.paletteEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <strong style="letter-spacing:0.08em;color:#7dd3fc;">STARSILK COMMAND PALETTE</strong>
+        <strong style="letter-spacing:0.08em;color:#7dd3fc;">STARSILK: THE LIVING ALL — COMMAND PALETTE</strong>
         <button id="wb-pal-close" type="button" style="background:#111827;color:#cbd5e1;border:1px solid #334155;border-radius:4px;padding:2px 8px;cursor:pointer;">Esc</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-        <button id="wb-cmd-edit" type="button" class="wb-btn">Toggle Edit Mode (E)</button>
-        <button id="wb-cmd-hud" type="button" class="wb-btn">Toggle Fallenstar HUD (H)</button>
-        <a href="./draxis.html" class="wb-btn" style="text-decoration:none;">Open DRAXIS Archive (65)</a>
+        <button id="wb-cmd-float" type="button" class="wb-btn">Floating Bar (B)</button>
+        <button id="wb-cmd-edit" type="button" class="wb-btn">Production Authoring (E)</button>
+        <button id="wb-cmd-hud" type="button" class="wb-btn">Fallenstar HUD (H)</button>
+        <a href="./draxis.html" class="wb-btn" style="text-decoration:none;">DRAXIS Archive (65)</a>
         <button id="wb-cmd-png" type="button" class="wb-btn">Capture Clean PNG</button>
       </div>
-      <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">Switch Star System:</div>
-      <div style="display:flex;flex-direction:column;gap:4px;max-height:180px;overflow-y:auto;">
+      <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">Switch Star System / Showcase Location:</div>
+      <div style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;">
         ${systems.map((s) => `
           <button class="wb-sys-jump" data-id="${s.id}" type="button" style="text-align:left;background:${s.id === this.activeSystem.id ? '#0c2740' : '#0f172a'};color:#e2e8f0;border:1px solid #1e293b;border-radius:4px;padding:6px 8px;cursor:pointer;">
-            ${s.name} <span style="float:right;font-size:10px;color:${s.isCanon ? '#34d399' : '#fbbf24'}">${s.isCanon ? 'CANON' : 'EXP'}</span>
+            ${s.name} <span style="float:right;font-size:10px;color:${s.isCanon ? '#34d399' : '#fbbf24'}">${s.isCanon ? 'CANON' : 'LOCATION / EXP'}</span>
           </button>
         `).join('')}
       </div>
@@ -148,15 +309,10 @@ export class WorldbuilderEditorOverlay {
       (b as HTMLElement).style.cssText += 'background:#111827;color:#e2e8f0;border:1px solid #263244;border-radius:4px;padding:5px 9px;font-size:12px;cursor:pointer;';
     });
     this.paletteEl.querySelector('#wb-pal-close')?.addEventListener('click', () => this.setPaletteOpen(false));
+    this.paletteEl.querySelector('#wb-cmd-float')?.addEventListener('click', () => { this.setPaletteOpen(false); this.setFloatingBarOpen(true); });
     this.paletteEl.querySelector('#wb-cmd-edit')?.addEventListener('click', () => this.setEditOpen(true));
-    this.paletteEl.querySelector('#wb-cmd-hud')?.addEventListener('click', () => {
-      this.setPaletteOpen(false);
-      this.callbacks.onToggleFallenstarHud();
-    });
-    this.paletteEl.querySelector('#wb-cmd-png')?.addEventListener('click', () => {
-      this.setPaletteOpen(false);
-      this.getWbScene()?.capturePng();
-    });
+    this.paletteEl.querySelector('#wb-cmd-hud')?.addEventListener('click', () => { this.setPaletteOpen(false); this.callbacks.onToggleFallenstarHud(); });
+    this.paletteEl.querySelector('#wb-cmd-png')?.addEventListener('click', () => { this.setPaletteOpen(false); this.getWbScene()?.capturePng(); });
     this.paletteEl.querySelectorAll('.wb-sys-jump').forEach((b) => {
       b.addEventListener('click', () => {
         this.setPaletteOpen(false);
@@ -172,23 +328,25 @@ export class WorldbuilderEditorOverlay {
     const selBody = sys.bodies.find((b) => b.id === this.selectedId);
     const selEnt = sys.entities.find((e) => e.id === this.selectedId);
     const selStar = sys.stars.find((s) => s.id === this.selectedId);
+    const wb = this.getWbScene();
+    const gates = sys.locationMeta?.zipGates || [];
 
     this.editPanelEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong style="color:#7dd3fc;letter-spacing:0.06em;">WORLDBUILDER EDITOR</strong>
+        <strong style="color:#7dd3fc;letter-spacing:0.06em;">THE LIVING ALL — STUDIO</strong>
         <div style="display:flex;gap:4px;">
           <button id="wb-undo" class="wb-b" ${this.undoStack.canUndo() ? '' : 'disabled'}>Undo</button>
           <button id="wb-redo" class="wb-b" ${this.undoStack.canRedo() ? '' : 'disabled'}>Redo</button>
-          <button id="wb-close-edit" class="wb-b">Close (Esc)</button>
+          <button id="wb-close-edit" class="wb-b">Close</button>
         </div>
       </div>
 
       <div class="wb-sec">
-        <div class="wb-h">Star System</div>
+        <div class="wb-h">Location / Star System</div>
         <select id="wb-sys-select" class="wb-in">
-          ${systems.map((s) => `<option value="${s.id}" ${s.id === sys.id ? 'selected' : ''}>${s.name} ${s.isCanon ? '[CANON]' : '[EXP]'}</option>`).join('')}
+          ${systems.map((s) => `<option value="${s.id}" ${s.id === sys.id ? 'selected' : ''}>${s.name} ${s.isCanon ? '[CANON]' : ''}</option>`).join('')}
         </select>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+        <div style="display:flex;gap:4px;">
           <select id="wb-tpl-select" class="wb-in" style="flex:1;">
             ${STAR_SYSTEM_TEMPLATES.filter((t) => !t.isCanon).map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}
           </select>
@@ -200,32 +358,41 @@ export class WorldbuilderEditorOverlay {
           <button id="wb-exp-sys" class="wb-b">Export JSON</button>
           <label class="wb-b" style="cursor:pointer;">Import<input id="wb-imp-sys" type="file" accept=".json" style="display:none;"/></label>
         </div>
-        ${isCanon ? `<div style="color:#fbbf24;font-size:11px;">Canon Fallenstar Prime is protected. Click <strong>New</strong> or <strong>Duplicate</strong> to author freely.</div>` : ''}
+        <select id="wb-render-prof" class="wb-in">
+          ${RENDER_PROFILES.map((p) => `<option value="${p.id}" ${wb?.getRenderProfile() === p.id ? 'selected' : ''}>Render: ${p.label}</option>`).join('')}
+        </select>
+        ${isCanon ? `<div style="color:#fbbf24;font-size:11px;">Canon Fallenstar Prime is protected. Switch to a Showcase or click New/Duplicate.</div>` : ''}
       </div>
 
       ${!isCanon ? `
       <div class="wb-sec">
-        <div class="wb-h">Add Astronomical / Starsilk Objects</div>
+        <div class="wb-h">Set &amp; Cosmological Assets</div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;">
           <button id="wb-add-planet" class="wb-b">+ Planet</button>
           <button id="wb-add-moon" class="wb-b">+ Moon</button>
           <button id="wb-add-drk" class="wb-b">+ Drakken</button>
           <button id="wb-add-ship" class="wb-b">+ Ship</button>
           <button id="wb-add-plat" class="wb-b">+ Platform</button>
-          <label class="wb-b" style="cursor:pointer;">+ Ext GLB<input id="wb-imp-glb" type="file" accept=".glb" style="display:none;"/></label>
+          <button id="wb-add-gate" class="wb-b">+ Zip Gate</button>
+          <label class="wb-b" style="cursor:pointer;">+ Durable GLB<input id="wb-imp-glb" type="file" accept=".glb" style="display:none;"/></label>
         </div>
         <select id="wb-drk-pick" class="wb-in">
           ${DRAXIS_REGISTRY.map((d) => `<option value="${d.id}">${d.code} ${d.name} (${d.family})</option>`).join('')}
         </select>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          <button id="wb-starknife-btn" class="wb-b" style="border-color:#38bdf8;">Star Knife (Shift+X)</button>
+          ${gates.length >= 2 && sys.entities.length >= 1 ? `<button id="wb-hookshot-trav" class="wb-b">Hookshot Traverse</button>` : ''}
+        </div>
       </div>
 
       <div class="wb-sec">
-        <div class="wb-h">Scene Hierarchy (${sys.stars.length}S / ${sys.bodies.length}B / ${sys.entities.length}E)</div>
-        <div style="max-height:130px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;">
+        <div class="wb-h">Scene Hierarchy (${sys.stars.length}S / ${sys.bodies.length}B / ${sys.entities.length}E / ${gates.length}G)</div>
+        <div style="max-height:110px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;">
           ${[
             ...sys.stars.map((s) => ({ id: s.id, label: `★ ${s.name}` })),
-            ...sys.bodies.map((b) => ({ id: b.id, label: `${b.kind === 'moon' ? '☾' : '●'} ${b.name} (${b.planetType})` })),
-            ...sys.entities.map((e) => ({ id: e.id, label: `◆ ${e.name} [${e.coordFrame}]` })),
+            ...sys.bodies.map((b) => ({ id: b.id, label: `${b.kind === 'moon' ? '☾' : '●'} ${b.name}` })),
+            ...sys.entities.map((e) => ({ id: e.id, label: `◆ ${e.name}` })),
+            ...gates.map((g) => ({ id: g.id, label: `◎ ${g.name} [${g.state}]` })),
           ].map((o) => `
             <button class="wb-sel-btn" data-id="${o.id}" type="button" style="text-align:left;background:${o.id === this.selectedId ? '#0c2740' : '#0b1120'};color:#e2e8f0;border:1px solid #1e293b;border-radius:4px;padding:4px 7px;cursor:pointer;font-size:11px;">
               ${o.label}
@@ -249,10 +416,7 @@ export class WorldbuilderEditorOverlay {
         <label>Type <select id="wb-body-type" class="wb-in">
           ${(['terrestrial', 'gas_giant', 'rocky', 'cryo_ice', 'volcanic', 'oceanic', 'inhabited'] as PlanetTemplateType[]).map((t) => `<option value="${t}" ${t === selBody.planetType ? 'selected' : ''}>${t}</option>`).join('')}
         </select></label>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
-          <label>Radius <input id="wb-body-rad" class="wb-in" type="number" step="0.5" value="${selBody.radius}" /></label>
-          <label>Scar (0-1) <input id="wb-body-scar" class="wb-in" type="number" step="0.1" min="0" max="1" value="${selBody.scarLevel}" /></label>
-        </div>
+        <label>Scar (0-1) <input id="wb-body-scar" class="wb-in" type="number" step="0.1" min="0" max="1" value="${selBody.scarLevel}" /></label>
         <button id="wb-del-obj" class="wb-b" style="border-color:#7f1d1d;color:#fecdd3;">Delete Body</button>
       </div>` : ''}
 
@@ -268,13 +432,13 @@ export class WorldbuilderEditorOverlay {
           ${(['world', 'parent-local', 'orbital', 'surface-latlon'] as WorldbuilderCoordFrame[]).map((f) => `<option value="${f}" ${f === selEnt.coordFrame ? 'selected' : ''}>${f}</option>`).join('')}
         </select></label>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;">
-          <label>${selEnt.coordFrame === 'surface-latlon' ? 'Lat' : 'X'} <input id="wb-px" class="wb-in" type="number" step="0.5" value="${selEnt.position[0]}" /></label>
-          <label>${selEnt.coordFrame === 'surface-latlon' ? 'Lon' : 'Y'} <input id="wb-py" class="wb-in" type="number" step="0.5" value="${selEnt.position[1]}" /></label>
-          <label>${selEnt.coordFrame === 'surface-latlon' ? 'Alt' : 'Z'} <input id="wb-pz" class="wb-in" type="number" step="0.5" value="${selEnt.position[2]}" /></label>
+          <label>X/Lat <input id="wb-px" class="wb-in" type="number" step="0.5" value="${selEnt.position[0]}" /></label>
+          <label>Y/Lon <input id="wb-py" class="wb-in" type="number" step="0.5" value="${selEnt.position[1]}" /></label>
+          <label>Z/Alt <input id="wb-pz" class="wb-in" type="number" step="0.5" value="${selEnt.position[2]}" /></label>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
           <label>Scale <input id="wb-escale" class="wb-in" type="number" step="0.1" min="0.05" value="${selEnt.scale}" /></label>
-          <label>Effect Int. <input id="wb-efx" class="wb-in" type="number" step="0.1" min="0" max="3" value="${selEnt.effectIntensity}" /></label>
+          <label>Effect Int <input id="wb-efx" class="wb-in" type="number" step="0.1" min="0" max="3" value="${selEnt.effectIntensity}" /></label>
         </div>
         <div style="display:flex;gap:4px;">
           <button id="wb-dup-obj" class="wb-b">Duplicate</button>
@@ -283,15 +447,23 @@ export class WorldbuilderEditorOverlay {
       </div>` : ''}
 
       <div class="wb-sec">
-        <div class="wb-h">Camera Director &amp; Sequences</div>
-        <select id="wb-cam-mode" class="wb-in">
-          ${(['free_flight', 'system_overview', 'orbit_body', 'follow_target', 'chase', 'surface_view', 'cinematic_path'] as ExplorationCameraMode[]).map((m) => `<option value="${m}">${m}</option>`).join('')}
-        </select>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;">
-          <button id="wb-bm-save" class="wb-b">+ Bookmark</button>
-          <button id="wb-seq-addkf" class="wb-b">+ Keyframe</button>
-          <button id="wb-seq-play" class="wb-b">Play Sequence</button>
-          <button id="wb-seq-stop" class="wb-b">Abort</button>
+        <div class="wb-h">Production Director (${this.activeProduction.shots.length} Shots)</div>
+        <div style="display:flex;gap:4px;">
+          <select id="wb-shot-aspect" class="wb-in" style="flex:1;">
+            ${(['16:9', '4:3', '9:16', '1:1'] as ShotAspectRatio[]).map((r) => `<option value="${r}">Aspect: ${r}</option>`).join('')}
+          </select>
+          <button id="wb-shot-add" class="wb-b">+ Capture Shot</button>
+        </div>
+        <div style="max-height:95px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;">
+          ${this.activeProduction.shots.map((sh) => `
+            <button class="wb-shot-jump wb-b" data-sid="${sh.id}" type="button" style="text-align:left;">
+              ${sh.title} (${sh.aspectRatio})
+            </button>
+          `).join('')}
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button id="wb-prod-export" class="wb-b">Export Production</button>
+          <button id="wb-cam-mode-btn" class="wb-b">Play Sequence</button>
         </div>
       </div>
       ` : ''}
@@ -333,9 +505,7 @@ export class WorldbuilderEditorOverlay {
       const copy = this.store.duplicate(this.activeSystem.id);
       if (copy) this.callbacks.onSelectSystem(copy.id);
     });
-    el.querySelector('#wb-save-sys')?.addEventListener('click', () => {
-      this.store.save(this.activeSystem);
-    });
+    el.querySelector('#wb-save-sys')?.addEventListener('click', () => { this.store.save(this.activeSystem); });
     el.querySelector('#wb-exp-sys')?.addEventListener('click', () => {
       const pkg = this.store.exportPackage(this.activeSystem.id);
       if (!pkg) return;
@@ -357,8 +527,23 @@ export class WorldbuilderEditorOverlay {
         console.error('Import failed', err);
       }
     });
+    el.querySelector('#wb-render-prof')?.addEventListener('change', (e) => {
+      wb?.setRenderProfile((e.target as HTMLSelectElement).value as LivingAllRenderProfileId);
+    });
 
     if (this.activeSystem.isCanon) return;
+
+    el.querySelector('#wb-starknife-btn')?.addEventListener('click', () => {
+      this.openStarKnifePrompt(this.activeSystem.stars[0]?.id || 'star_primary');
+    });
+
+    el.querySelector('#wb-hookshot-trav')?.addEventListener('click', () => {
+      const gate = this.activeSystem.locationMeta?.zipGates[0];
+      const ent = this.activeSystem.entities[0];
+      if (gate && ent && wb) {
+        wb.traverseEntityThroughGate(ent.id, gate.id);
+      }
+    });
 
     el.querySelectorAll('.wb-sel-btn').forEach((b) => {
       b.addEventListener('click', () => {
@@ -431,6 +616,23 @@ export class WorldbuilderEditorOverlay {
       this.renderEditPanel();
     });
 
+    el.querySelector('#wb-add-gate')?.addEventListener('click', () => {
+      const gate: ZipGateConfig = {
+        id: `gate_${Date.now()}`,
+        name: `Zip Gate ${(this.activeSystem.locationMeta?.zipGates.length || 0) + 1}`,
+        position: [18, 2, -12],
+        rotationDeg: [0, 20, 0],
+        scale: 1.2,
+        state: 'active',
+        linkedGateId: this.activeSystem.locationMeta?.zipGates[0]?.id ?? null,
+        destinationLabel: 'Linked Relay',
+      };
+      wb?.addZipGate(gate);
+      this.store.save(this.activeSystem);
+      this.selectedId = gate.id;
+      this.renderEditPanel();
+    });
+
     const addEntity = (kind: SceneEntityConfig['kind'], assetId: string, name: string) => {
       const host = this.activeSystem.bodies[0];
       const ent: SceneEntityConfig = {
@@ -470,12 +672,22 @@ export class WorldbuilderEditorOverlay {
     el.querySelector('#wb-add-ship')?.addEventListener('click', () => addEntity('spacecraft', 'adm_bastion_cruiser', 'Admin Bastion Cruiser'));
     el.querySelector('#wb-add-plat')?.addEventListener('click', () => addEntity('platform', 'orb_defense_bastion', 'Orbital Defense Bastion'));
 
-    el.querySelector('#wb-imp-glb')?.addEventListener('change', (e) => {
+    el.querySelector('#wb-imp-glb')?.addEventListener('change', async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file || !wb) return;
       const key = `ext_${Date.now()}_${file.name}`;
-      wb.registerExternalGlb(key, URL.createObjectURL(file));
-      const host = this.activeSystem.bodies[0];
+      const emb = await encodeGlbFileToBase64(file, key);
+      if (!this.activeSystem.locationMeta) {
+        this.activeSystem.locationMeta = {
+          schema: 'starsilk-location/1',
+          locationScale: 'set_interior',
+          starsilkEnabled: true,
+          starCollapsed: false,
+          zipGates: [],
+          embeddedAssets: [],
+        };
+      }
+      this.activeSystem.locationMeta.embeddedAssets.push(emb);
       const ent: SceneEntityConfig = {
         id: `ext_${Date.now()}`,
         name: file.name,
@@ -483,7 +695,7 @@ export class WorldbuilderEditorOverlay {
         assetId: 'external_glb',
         externalGlbName: key,
         coordFrame: 'world',
-        position: host ? [24, 0, 0] : [0, 0, 0],
+        position: [12, 0, 0],
         rotationDeg: [0, 0, 0],
         scale: 1.0,
         effectEnabled: false,
@@ -514,7 +726,6 @@ export class WorldbuilderEditorOverlay {
       star.radius = Math.max(2, Number((e.target as HTMLInputElement).value) || 10);
       this.callbacks.onReloadCurrentSystem();
     });
-
     el.querySelector('#wb-body-type')?.addEventListener('change', (e) => {
       const body = this.activeSystem.bodies.find((b) => b.id === this.selectedId);
       if (!body) return;
@@ -586,47 +797,71 @@ export class WorldbuilderEditorOverlay {
       this.renderEditPanel();
     });
 
-    el.querySelector('#wb-cam-mode')?.addEventListener('change', (e) => {
-      if (!wb) return;
-      wb.cameraDirector.state.mode = (e.target as HTMLSelectElement).value as ExplorationCameraMode;
+    // Production Director bindings
+    el.querySelector('#wb-shot-aspect')?.addEventListener('change', (e) => {
+      const r = (e.target as HTMLSelectElement).value as ShotAspectRatio;
+      const dims: Record<ShotAspectRatio, [string, string]> = {
+        '16:9': ['80vw', '45vw'],
+        '4:3': ['72vw', '54vw'],
+        '9:16': ['36vh', '64vh'],
+        '1:1': ['60vh', '60vh'],
+      };
+      this.aspectFrameEl.style.display = 'block';
+      this.aspectFrameEl.style.width = dims[r][0];
+      this.aspectFrameEl.style.height = dims[r][1];
     });
 
-    el.querySelector('#wb-bm-save')?.addEventListener('click', () => {
+    el.querySelector('#wb-shot-add')?.addEventListener('click', () => {
       if (!wb) return;
-      this.activeSystem.bookmarks.push({
-        id: `bm_${Date.now()}`,
-        name: `Bookmark ${this.activeSystem.bookmarks.length + 1}`,
+      const aspect = (el.querySelector('#wb-shot-aspect') as HTMLSelectElement).value as ShotAspectRatio;
+      this.activeProduction.shots.push({
+        id: `shot_${Date.now()}`,
+        title: `Shot ${this.activeProduction.shots.length + 1}`,
+        locationId: this.activeSystem.id,
+        aspectRatio: aspect,
         position: [wb.camera.position.x, wb.camera.position.y, wb.camera.position.z],
         target: [wb.controls.target.x, wb.controls.target.y, wb.controls.target.z],
         fov: wb.camera.fov,
-        simTime: 0,
+        simTimestamp: wb.getPlayback().simTime,
+        note: 'Authored in studio',
       });
-      this.store.save(this.activeSystem);
+      saveProduction(this.activeProduction);
+      this.renderEditPanel();
     });
 
-    el.querySelector('#wb-seq-addkf')?.addEventListener('click', () => {
-      if (!wb) return;
-      if (!this.activeSystem.sequences[0]) {
-        this.activeSystem.sequences.push({ id: 'seq_custom', name: 'Custom Sequence', loop: false, keyframes: [] });
-      }
-      this.activeSystem.sequences[0].keyframes.push({
-        id: `kf_${Date.now()}`,
-        durationSec: 3.0,
-        holdSec: 0.5,
-        position: [wb.camera.position.x, wb.camera.position.y, wb.camera.position.z],
-        target: [wb.controls.target.x, wb.controls.target.y, wb.controls.target.z],
-        fov: wb.camera.fov,
+    el.querySelectorAll('.wb-shot-jump').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const sid = (b as HTMLElement).dataset.sid!;
+        const shot = this.activeProduction.shots.find((s) => s.id === sid);
+        if (!shot) return;
+        if (shot.locationId !== this.activeSystem.id) {
+          this.callbacks.onSelectSystem(shot.locationId);
+        }
+        setTimeout(() => {
+          const w = this.getWbScene();
+          if (w) {
+            w.camera.position.set(...shot.position);
+            w.controls.target.set(...shot.target);
+            w.camera.fov = shot.fov;
+            w.camera.updateProjectionMatrix();
+          }
+        }, 60);
       });
-      this.store.save(this.activeSystem);
     });
 
-    el.querySelector('#wb-seq-play')?.addEventListener('click', () => {
+    el.querySelector('#wb-prod-export')?.addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(this.activeProduction, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${this.activeProduction.id}.production.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    el.querySelector('#wb-cam-mode-btn')?.addEventListener('click', () => {
       const seq = this.activeSystem.sequences[0];
       if (seq && wb) wb.cameraDirector.playSequence(seq);
-    });
-
-    el.querySelector('#wb-seq-stop')?.addEventListener('click', () => {
-      wb?.cameraDirector.abortSequence();
     });
   }
 }

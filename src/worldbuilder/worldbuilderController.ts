@@ -71,6 +71,9 @@ export class WorldbuilderController {
           this.store.save(this.activeSystem);
         }
       });
+      this.wbScene.setOnStarLongPress((starId) => {
+        this.editor.openStarKnifePrompt(starId);
+      });
     }
     this.wbScene.mount();
     this.wbScene.setEditMode(this.editor.getIsEditOpen());

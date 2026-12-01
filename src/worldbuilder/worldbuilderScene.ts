@@ -12,6 +12,12 @@ import { loadWorldbuilderEntity, type LoadedEntityVisual } from './entityFactory
 import { WorldbuilderCausalEffect } from './causalEffects';
 import { CameraDirector } from './cameraDirector';
 import { ScenarioDirector } from './scenarioDirector';
+import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
+import { createZipGateRig, traverseHookshotGate, type ZipGateRig } from '../livingAll/zipGateSystem';
+import { createBlackHoleRig, type BlackHoleRig } from '../livingAll/starKnifeSystem';
+import { applyRenderProfile, type LivingAllRenderProfileId } from '../livingAll/renderProfiles';
+import { decodeBase64GlbToBlobUrl } from '../livingAll/assetPersistence';
+import type { LivingAllExtendedSystem, ZipGateConfig } from '../livingAll/locationTypes';
 
 interface BodyRuntime {
   cfg: CelestialBodyConfig;
@@ -25,11 +31,6 @@ interface EntityRuntime {
   effect: WorldbuilderCausalEffect;
 }
 
-/**
- * Reusable Three.js runtime for any user-created or template StarSystemDefinition.
- * Supports parent-child astronomical hierarchies, lat/lon surface attachment,
- * TransformControls gizmos (strictly hidden outside Edit Mode), and full GPU disposal.
- */
 export class WorldbuilderScene {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene = new THREE.Scene();
@@ -39,12 +40,17 @@ export class WorldbuilderScene {
   public readonly cameraDirector = new CameraDirector();
   public readonly scenarioDirector = new ScenarioDirector();
 
-  private system: StarSystemDefinition | null = null;
+  private system: LivingAllExtendedSystem | null = null;
   private stars = new Map<string, { cfg: StarConfig; rig: StarVisualRig }>();
+  private ribbons = new Map<string, StarsilkRibbonRig>();
+  private blackHoles = new Map<string, BlackHoleRig>();
+  private zipGates = new Map<string, ZipGateRig>();
   private bodies = new Map<string, BodyRuntime>();
   private entities = new Map<string, EntityRuntime>();
   private externalUrls = new Map<string, string>();
+  private preCollapseSnapshot: string | null = null;
 
+  private ambientLight = new THREE.AmbientLight(0x334155, 0.55);
   private authoringGroup = new THREE.Group();
   private gridHelper = new THREE.GridHelper(180, 36, 0x334155, 0x1e293b);
   private starfield: THREE.Points;
@@ -54,7 +60,14 @@ export class WorldbuilderScene {
   private simSpeed = 1.0;
   private editMode = false;
   private selectedId: string | null = null;
+  private renderProfile: LivingAllRenderProfileId = 'astronomical_realism';
+
   private onTransformCommitted?: (id: string, pos: [number, number, number], rotDeg: [number, number, number], scale: number) => void;
+  private onStarLongPress?: (starId: string) => void;
+
+  // Long-press detection state
+  private pressTimer: ReturnType<typeof setTimeout> | null = null;
+  private pressStartXY: [number, number] = [0, 0];
 
   constructor(private readonly hostEl: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -99,8 +112,8 @@ export class WorldbuilderScene {
       }
     });
 
-    this.scene.background = new THREE.Color(0x04060b);
-    this.scene.add(new THREE.AmbientLight(0x334155, 0.55));
+    this.scene.background = new THREE.Color(0x03050a);
+    this.scene.add(this.ambientLight);
     this.starfield = this.buildStarfield();
     this.scene.add(this.starfield);
 
@@ -109,6 +122,43 @@ export class WorldbuilderScene {
     this.scene.add(this.authoringGroup);
     this.scene.add(this.transformControls.getHelper());
     this.transformControls.getHelper().visible = false;
+
+    this.bindLongPress();
+  }
+
+  private bindLongPress(): void {
+    const dom = this.renderer.domElement;
+    const cancel = () => {
+      if (this.pressTimer) {
+        clearTimeout(this.pressTimer);
+        this.pressTimer = null;
+      }
+    };
+    dom.addEventListener('pointerdown', (e) => {
+      this.pressStartXY = [e.clientX, e.clientY];
+      cancel();
+      this.pressTimer = setTimeout(() => {
+        const rect = dom.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(ndc, this.camera);
+        for (const [starId, s] of this.stars.entries()) {
+          const hits = ray.intersectObject(s.rig.group, true);
+          if (hits.length > 0) {
+            this.onStarLongPress?.(starId);
+            break;
+          }
+        }
+      }, 650);
+    });
+    dom.addEventListener('pointermove', (e) => {
+      if (Math.hypot(e.clientX - this.pressStartXY[0], e.clientY - this.pressStartXY[1]) > 8) cancel();
+    });
+    dom.addEventListener('pointerup', cancel);
+    dom.addEventListener('pointercancel', cancel);
   }
 
   private buildStarfield(): THREE.Points {
@@ -152,12 +202,23 @@ export class WorldbuilderScene {
     this.onTransformCommitted = cb;
   }
 
+  public setOnStarLongPress(cb: (starId: string) => void): void {
+    this.onStarLongPress = cb;
+  }
+
+  public setRenderProfile(profileId: LivingAllRenderProfileId): void {
+    this.renderProfile = profileId;
+    applyRenderProfile(profileId, this.renderer, this.scene, this.ambientLight);
+  }
+
+  public getRenderProfile(): LivingAllRenderProfileId {
+    return this.renderProfile;
+  }
+
   public setEditMode(enabled: boolean): void {
     this.editMode = enabled;
     this.authoringGroup.visible = enabled;
-    this.bodies.forEach((b) => {
-      b.orbitLine.visible = enabled;
-    });
+    this.bodies.forEach((b) => { b.orbitLine.visible = enabled; });
     if (!enabled) {
       this.transformControls.detach();
       this.transformControls.getHelper().visible = false;
@@ -175,20 +236,46 @@ export class WorldbuilderScene {
     if (typeof speed === 'number') this.simSpeed = speed;
   }
 
+  public getPlayback(): { playing: boolean; speed: number; simTime: number } {
+    return { playing: this.isPlaying, speed: this.simSpeed, simTime: this.simTime };
+  }
+
   public registerExternalGlb(assetKey: string, blobUrl: string): void {
     this.externalUrls.set(assetKey, blobUrl);
   }
 
   public async loadSystem(sys: StarSystemDefinition): Promise<void> {
     this.clearSystem();
-    this.system = sys;
+    const extSys = sys as LivingAllExtendedSystem;
+    this.system = extSys;
     this.simTime = 0;
     this.scenarioDirector.reset();
 
+    // Restore embedded Base64 GLB assets if present
+    for (const emb of extSys.locationMeta?.embeddedAssets || []) {
+      if (!this.externalUrls.has(emb.assetKey)) {
+        this.externalUrls.set(emb.assetKey, decodeBase64GlbToBlobUrl(emb));
+      }
+    }
+
+    const collapsed = Boolean(extSys.locationMeta?.starCollapsed);
+    const starsilkOn = extSys.locationMeta?.starsilkEnabled !== false && !collapsed;
+
     for (const s of sys.stars) {
-      const rig = createStarVisual(s);
-      this.scene.add(rig.group);
-      this.stars.set(s.id, { cfg: s, rig });
+      if (collapsed) {
+        const bh = createBlackHoleRig(s.radius, s.position);
+        this.scene.add(bh.group);
+        this.blackHoles.set(s.id, bh);
+      } else {
+        const rig = createStarVisual(s);
+        this.scene.add(rig.group);
+        this.stars.set(s.id, { cfg: s, rig });
+        if (starsilkOn) {
+          const ribbon = createStarsilkRibbon(s.radius, sys.seed);
+          this.scene.add(ribbon.group);
+          this.ribbons.set(s.id, ribbon);
+        }
+      }
     }
 
     for (const b of sys.bodies) {
@@ -205,6 +292,13 @@ export class WorldbuilderScene {
       orbitLine.visible = this.editMode;
       this.scene.add(rig.group, orbitLine);
       this.bodies.set(b.id, { cfg: b, rig, orbitLine });
+    }
+
+    for (const g of extSys.locationMeta?.zipGates || []) {
+      const gateRig = createZipGateRig(g);
+      if (collapsed) gateRig.setState('unavailable');
+      this.scene.add(gateRig.group);
+      this.zipGates.set(g.id, gateRig);
     }
 
     for (const e of sys.entities) {
@@ -227,8 +321,73 @@ export class WorldbuilderScene {
     this.entities.set(e.id, { cfg: e, visual, effect });
   }
 
+  /**
+   * Star Knife: Immediately collapses the star into a persistent Black Hole,
+   * withdraws Starsilk, invalidates local Zip Gates, and halts civilization lights/traffic.
+   */
+  public triggerStarKnifeCollapse(): boolean {
+    if (!this.system || this.system.isCanon) return false;
+    if (!this.system.locationMeta) {
+      this.system.locationMeta = {
+        schema: 'starsilk-location/1',
+        locationScale: 'star_system',
+        starsilkEnabled: true,
+        starCollapsed: false,
+        zipGates: [],
+        embeddedAssets: [],
+      };
+    }
+    if (this.system.locationMeta.starCollapsed) return false;
+    this.preCollapseSnapshot = JSON.stringify(this.system);
+    this.system.locationMeta.starCollapsed = true;
+    this.system.locationMeta.starsilkEnabled = false;
+    for (const b of this.system.bodies) {
+      b.inhabitedLights = false;
+      b.scarLevel = Math.min(1, b.scarLevel + 0.45);
+    }
+    for (const g of this.system.locationMeta.zipGates) {
+      g.state = 'unavailable';
+    }
+    void this.loadSystem(this.system);
+    return true;
+  }
+
+  public restorePreCollapseCheckpoint(): LivingAllExtendedSystem | null {
+    if (!this.preCollapseSnapshot) return null;
+    const restored = JSON.parse(this.preCollapseSnapshot) as LivingAllExtendedSystem;
+    this.preCollapseSnapshot = null;
+    void this.loadSystem(restored);
+    return restored;
+  }
+
+  public hasPreCollapseCheckpoint(): boolean {
+    return this.preCollapseSnapshot !== null;
+  }
+
+  public traverseEntityThroughGate(entityId: string, gateId: string): { ok: boolean; reason?: string } {
+    const ent = this.entities.get(entityId);
+    const gate = this.zipGates.get(gateId);
+    if (!ent || !gate || !this.system?.locationMeta) {
+      return { ok: false, reason: 'Entity or gate not found.' };
+    }
+    const res = traverseHookshotGate(gate.cfg, this.system.locationMeta.zipGates);
+    if (!res.ok || !res.destinationGate) return { ok: false, reason: res.reason };
+
+    gate.setState('traversal');
+    const destRig = this.zipGates.get(res.destinationGate.id);
+    destRig?.setState('traversal');
+
+    const destPos = new THREE.Vector3();
+    destRig?.group.getWorldPosition(destPos);
+    ent.cfg.coordFrame = 'world';
+    ent.cfg.parentId = undefined;
+    ent.cfg.position = [destPos.x + 3.5, destPos.y, destPos.z + 3.5];
+    ent.visual.group.position.set(...ent.cfg.position);
+    return { ok: true };
+  }
+
   public syncSystemConfigs(sys: StarSystemDefinition): void {
-    this.system = sys;
+    this.system = sys as LivingAllExtendedSystem;
     for (const b of sys.bodies) {
       const runtime = this.bodies.get(b.id);
       if (runtime) {
@@ -264,7 +423,8 @@ export class WorldbuilderScene {
     const obj =
       this.stars.get(id)?.rig.group ||
       this.bodies.get(id)?.rig.group ||
-      this.entities.get(id)?.visual.group;
+      this.entities.get(id)?.visual.group ||
+      this.zipGates.get(id)?.group;
     if (obj) {
       this.transformControls.attach(obj);
       this.transformControls.getHelper().visible = true;
@@ -274,8 +434,10 @@ export class WorldbuilderScene {
   public resolveWorldPosition = (id: string, out: THREE.Vector3): boolean => {
     const obj =
       this.stars.get(id)?.rig.group ||
+      this.blackHoles.get(id)?.group ||
       this.bodies.get(id)?.rig.group ||
-      this.entities.get(id)?.visual.group;
+      this.entities.get(id)?.visual.group ||
+      this.zipGates.get(id)?.group;
     if (!obj) return false;
     obj.getWorldPosition(out);
     return true;
@@ -314,18 +476,24 @@ export class WorldbuilderScene {
     const firstStar = this.stars.values().next().value;
     if (firstStar) primaryStarPos.copy(firstStar.rig.group.position);
 
-    this.stars.forEach((s) => s.rig.update(this.simTime));
+    this.stars.forEach((s, id) => {
+      s.rig.update(this.simTime);
+      this.ribbons.get(id)?.update(this.simTime, s.rig.group.position);
+    });
+    this.blackHoles.forEach((bh) => bh.update(this.simTime));
+    this.zipGates.forEach((g) => g.update(this.simTime));
     this.bodies.forEach((b) => b.rig.update(stepDt, this.simTime, primaryStarPos));
 
+    const collapsed = Boolean(this.system?.locationMeta?.starCollapsed);
     const tmpOrigin = new THREE.Vector3();
     this.entities.forEach((ent) => {
-      ent.visual.animator?.update(stepDt);
+      if (!collapsed) ent.visual.animator?.update(stepDt);
       ent.visual.group.getWorldPosition(tmpOrigin);
       ent.effect.update(
         dt,
         this.simTime,
         tmpOrigin,
-        ent.cfg.effectEnabled && ent.cfg.visible,
+        !collapsed && ent.cfg.effectEnabled && ent.cfg.visible,
         ent.cfg.effectIntensity,
         ent.cfg.effectReach,
         ent.cfg.effectColor,
@@ -339,6 +507,9 @@ export class WorldbuilderScene {
     (window as unknown as Record<string, unknown>).__WORLDBUILDER_DEBUG__ = {
       systemId: this.system?.id ?? null,
       editMode: this.editMode,
+      starCollapsed: collapsed,
+      zipGates: this.zipGates.size,
+      renderProfile: this.renderProfile,
       simTime: Number(this.simTime.toFixed(2)),
       stars: this.stars.size,
       bodies: this.bodies.size,
@@ -351,7 +522,8 @@ export class WorldbuilderScene {
 
   private updateOrbitsAndAttachments(_stepDt: number): void {
     const parentPos = new THREE.Vector3();
-    // Update planets then moons
+    const collapsed = Boolean(this.system?.locationMeta?.starCollapsed);
+
     for (const kind of ['planet', 'moon'] as const) {
       this.bodies.forEach((b) => {
         if (b.cfg.kind !== kind) return;
@@ -367,6 +539,18 @@ export class WorldbuilderScene {
         b.orbitLine.position.copy(parentPos);
       });
     }
+
+    this.zipGates.forEach((g) => {
+      if (g.cfg.parentId && this.resolveWorldPosition(g.cfg.parentId, parentPos)) {
+        g.group.position.set(
+          parentPos.x + g.cfg.position[0],
+          parentPos.y + g.cfg.position[1],
+          parentPos.z + g.cfg.position[2],
+        );
+      }
+    });
+
+    if (collapsed) return; // Halted civilization/orbital activity on collapse
 
     this.entities.forEach((ent) => {
       const c = ent.cfg;
@@ -416,14 +600,34 @@ export class WorldbuilderScene {
     }, 'image/png');
   }
 
+  public addZipGate(gate: ZipGateConfig): void {
+    if (!this.system) return;
+    if (!this.system.locationMeta) {
+      this.system.locationMeta = {
+        schema: 'starsilk-location/1',
+        locationScale: 'orbital_region',
+        starsilkEnabled: true,
+        starCollapsed: false,
+        zipGates: [],
+        embeddedAssets: [],
+      };
+    }
+    this.system.locationMeta.zipGates.push(gate);
+    const rig = createZipGateRig(gate);
+    this.scene.add(rig.group);
+    this.zipGates.set(gate.id, rig);
+  }
+
   public clearSystem(): void {
     this.transformControls.detach();
-    this.stars.forEach((s) => {
-      this.scene.remove(s.rig.group);
-      s.rig.dispose();
-    });
+    this.stars.forEach((s) => { this.scene.remove(s.rig.group); s.rig.dispose(); });
     this.stars.clear();
-
+    this.ribbons.forEach((r) => { this.scene.remove(r.group); r.dispose(); });
+    this.ribbons.clear();
+    this.blackHoles.forEach((b) => { this.scene.remove(b.group); b.dispose(); });
+    this.blackHoles.clear();
+    this.zipGates.forEach((g) => { this.scene.remove(g.group); g.dispose(); });
+    this.zipGates.clear();
     this.bodies.forEach((b) => {
       this.scene.remove(b.rig.group, b.orbitLine);
       b.rig.dispose();
@@ -431,7 +635,6 @@ export class WorldbuilderScene {
       (b.orbitLine.material as THREE.Material).dispose();
     });
     this.bodies.clear();
-
     this.entities.forEach((e) => {
       this.scene.remove(e.visual.group, e.effect.worldGroup);
       e.visual.dispose();

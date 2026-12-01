@@ -1,6 +1,7 @@
 import type { PortableScenePackage, StarSystemDefinition } from './types';
 import { validateScenePackage, validateStarSystem } from './starSystemSchema';
 import { createStarSystemFromTemplate, type StarSystemTemplateId } from './starSystemTemplates';
+import { SHOWCASE_LOCATIONS, buildShowcaseLocation } from '../livingAll/locationTemplates';
 
 const STORAGE_KEY = 'starsilk.worldbuilder.systems.v1';
 
@@ -11,6 +12,11 @@ export class StarSystemStore {
     this.loadFromStorage();
     if (!this.systems.some((s) => s.id === 'fallenstar_prime_canon')) {
       this.systems.unshift(createStarSystemFromTemplate('fallenstar_prime_canon'));
+    }
+    for (const sc of SHOWCASE_LOCATIONS) {
+      if (!this.systems.some((s) => s.id === sc.id)) {
+        this.systems.push(buildShowcaseLocation(sc.id));
+      }
     }
   }
 
