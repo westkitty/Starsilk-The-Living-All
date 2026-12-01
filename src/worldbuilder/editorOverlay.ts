@@ -24,6 +24,22 @@ import { computeCausalDiff, computeOsculatingOrbit } from '../livingAll/orbitalA
 import { buildSectorGraph } from '../livingAll/sectorAtlas';
 import { DestructionLedger, StarsilkAudioSynth } from '../livingAll/soundAndLedger';
 import type { LivingAllExtendedSystem, ZipGateConfig } from '../livingAll/locationTypes';
+import { CartographerCommandRegistry, type SpatialLensId, type WorkspaceModeId } from '../cartographer/commandRegistry';
+import { TouchInteractionEngine } from '../cartographer/touchEngine';
+import { CartographicLayerManager, type MapRepresentationId } from '../cartographer/cartographicLayers';
+import { NavigationHistoryManager } from '../cartographer/navigationHistory';
+import { CartographerFieldbookStore } from '../cartographer/fieldbook';
+import { DeclarativeExtensionRegistry } from '../cartographer/extensionPackages';
+import { AdaptiveRenderGovernor, type QualityPresetId } from '../cartographer/renderGovernor';
+import { SPATIAL_LENSES } from '../cartographer/spatialLenses';
+import { measureDistance, regenerateUnlockedSystemComponents, snapPositionToGrid } from '../cartographer/measurementAndStylus';
+import { createMapFork } from '../cartographer/branchManager';
+import { exportSpatialInterchange, validateAndImportSpatialInterchange } from '../cartographer/interchangeContract';
+import {
+  renderCartographerSectionHtml,
+  renderSecondaryViewportHtml,
+  type CartographerWorkspaceState,
+} from '../cartographer/workspacePanels';
 
 export interface EditorCallbacks {
   onSelectSystem: (systemId: string) => void;
@@ -52,17 +68,32 @@ export class WorldbuilderEditorOverlay {
   private mapBarEl: HTMLElement;
   private mapPopoverEl: HTMLElement;
   private toastEl: HTMLElement;
+  private commandDockEl: HTMLElement;
+  private obsRecoverEl: HTMLButtonElement;
+  private contextMenuEl: HTMLElement;
+  private crosshairEl: HTMLElement;
+  private secondaryViewportEl: HTMLElement;
 
   private isEditOpen = false;
   private isPaletteOpen = false;
   private isFloatingBarOpen = false;
   private isAtlasOpen = false;
   private isMapBarCollapsed = false;
+  private isPureObservation = false;
+  private isSecondaryOpen = false;
   private activeMapPopover: 'none' | 'new' | 'saveas' = 'none';
   private toastTimer: number | null = null;
   private selectedId: string | null = null;
   private activeSystem: LivingAllExtendedSystem;
   public readonly undoStack = new UndoRedoStack();
+  public readonly commandRegistry = new CartographerCommandRegistry();
+  public readonly touchEngine = new TouchInteractionEngine();
+  public readonly layerManager = new CartographicLayerManager();
+  public readonly navHistory = new NavigationHistoryManager();
+  public readonly fieldbook = new CartographerFieldbookStore();
+  public readonly extensions = new DeclarativeExtensionRegistry();
+  public readonly renderGovernor = new AdaptiveRenderGovernor();
+  private cgState: CartographerWorkspaceState;
   private witness = new WitnessModeDirector();
   private activeProduction: StarsilkProduction = loadProductions()[0];
   private ledger = new DestructionLedger();
@@ -119,11 +150,51 @@ export class WorldbuilderEditorOverlay {
     this.toastEl = document.createElement('div');
     this.toastEl.id = 'wb-map-toast';
 
+    this.commandDockEl = document.createElement('div');
+    this.commandDockEl.id = 'wb-command-dock';
+
+    this.obsRecoverEl = document.createElement('button');
+    this.obsRecoverEl.id = 'wb-obs-recover';
+    this.obsRecoverEl.type = 'button';
+    this.obsRecoverEl.textContent = 'Controls';
+    this.obsRecoverEl.title = 'Recover Controls from Pure Observation';
+
+    this.contextMenuEl = document.createElement('div');
+    this.contextMenuEl.id = 'wb-context-menu';
+
+    this.crosshairEl = document.createElement('div');
+    this.crosshairEl.id = 'wb-crosshair-overlay';
+
+    this.secondaryViewportEl = document.createElement('div');
+    this.secondaryViewportEl.id = 'wb-secondary-viewport';
+
+    this.cgState = {
+      workspace: 'survey',
+      activeLens: 'geographic',
+      representation: 'immersive_3d',
+      historicalYear: 3.0,
+      searchQuery: '',
+      snapGridSize: 1,
+      stylusMode: false,
+      precisionCrosshair: false,
+      leftHanded: false,
+      secondaryViewMode: 'overhead',
+      annotations: [],
+      measurements: [],
+      explicitRoutes: [],
+      compareTargetId: initialSystem.id,
+    };
+
     this.container.append(
       this.aspectFrameEl,
       this.mapBarEl,
       this.mapPopoverEl,
       this.toastEl,
+      this.commandDockEl,
+      this.obsRecoverEl,
+      this.contextMenuEl,
+      this.crosshairEl,
+      this.secondaryViewportEl,
       this.floatingBarEl,
       this.starKnifeEl,
       this.atlasModalEl,
@@ -131,7 +202,10 @@ export class WorldbuilderEditorOverlay {
       this.editPanelEl,
     );
     hostEl.appendChild(this.container);
+    this.registerCartographerCommands();
     this.renderMapBar();
+    this.renderCommandDock();
+    this.obsRecoverEl.addEventListener('click', () => this.setPureObservation(false));
     this.bindGlobalKeys();
   }
 
@@ -171,7 +245,19 @@ export class WorldbuilderEditorOverlay {
   public setActiveSystem(sys: StarSystemDefinition): void {
     this.activeSystem = sys as LivingAllExtendedSystem;
     this.selectedId = sys.bodies[0]?.id || sys.entities[0]?.id || sys.stars[0]?.id || null;
+    this.navHistory.push({
+      systemId: sys.id,
+      contextNodeId: `ctx_sys_${sys.id}`,
+      label: sys.name,
+      depthLabel: 'System',
+      selectedId: this.selectedId,
+      cameraPosition: [0, 75, 130],
+      cameraTarget: [0, 0, 0],
+      timestampMs: Date.now(),
+    });
     this.renderMapBar();
+    this.renderCommandDock();
+    if (this.isSecondaryOpen) this.renderSecondaryViewport();
     if (this.isEditOpen) this.renderEditPanel();
     if (this.isPaletteOpen) this.renderPalette();
     if (this.isFloatingBarOpen) this.renderFloatingBar();
@@ -245,6 +331,7 @@ export class WorldbuilderEditorOverlay {
     }
 
     const systems = this.store.list();
+    const saveState = this.store.getSaveState();
     this.mapBarEl.innerHTML = `
       <select id="wb-bar-open-select" class="wb-bar-select" title="Open Saved Map or Location" aria-label="Open Map">
         ${systems
@@ -254,6 +341,7 @@ export class WorldbuilderEditorOverlay {
           )
           .join('')}
       </select>
+      <span id="wb-save-state-pill" class="wb-save-pill" title="Persistence status">${saveState.toUpperCase()}</span>
       <button id="wb-bar-new-btn" class="wb-bar-btn" type="button">+ New Map</button>
       <button id="wb-bar-save-btn" class="wb-bar-btn" type="button">Save</button>
       <button id="wb-bar-saveas-btn" class="wb-bar-btn" type="button">Save As</button>
@@ -733,6 +821,17 @@ export class WorldbuilderEditorOverlay {
         </div>
       </div>
       ` : ''}
+      ${renderCartographerSectionHtml(
+        this.activeSystem,
+        this.store.list(),
+        this.selectedId,
+        this.cgState,
+        this.layerManager,
+        this.navHistory,
+        this.fieldbook,
+        this.extensions,
+        this.renderGovernor,
+      )}
     `;
 
     this.editPanelEl.querySelectorAll('.wb-sec').forEach((s) => {
@@ -749,6 +848,532 @@ export class WorldbuilderEditorOverlay {
     });
 
     this.bindEditEvents();
+    this.bindCartographerEvents();
+  }
+
+  private bindCartographerEvents(): void {
+    const el = this.editPanelEl;
+    const wb = this.getWbScene();
+
+    el.querySelectorAll('.cg-ws-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.cgState.workspace = (b as HTMLElement).dataset.ws as WorkspaceModeId;
+        this.renderEditPanel();
+        this.renderCommandDock();
+      });
+    });
+
+    el.querySelector('#cg-lens-sel')?.addEventListener('change', (e) => {
+      const lensId = (e.target as HTMLSelectElement).value as SpatialLensId;
+      this.applySpatialLens(lensId);
+    });
+
+    el.querySelector('#cg-rep-sel')?.addEventListener('change', (e) => {
+      this.cgState.representation = (e.target as HTMLSelectElement).value as MapRepresentationId;
+      this.showToast(`Representation: ${this.cgState.representation}`);
+    });
+
+    el.querySelector('#cg-nav-back')?.addEventListener('click', () => {
+      const wp = this.navHistory.back();
+      if (wp) {
+        this.callbacks.onSelectSystem(wp.systemId);
+        this.showToast(`Back to ${wp.label}`);
+      }
+    });
+
+    el.querySelector('#cg-nav-fwd')?.addEventListener('click', () => {
+      const wp = this.navHistory.forward();
+      if (wp) {
+        this.callbacks.onSelectSystem(wp.systemId);
+        this.showToast(`Forward to ${wp.label}`);
+      }
+    });
+
+    el.querySelector('#cg-search-in')?.addEventListener('input', (e) => {
+      this.cgState.searchQuery = (e.target as HTMLInputElement).value;
+      this.renderEditPanel();
+      const inp = el.querySelector('#cg-search-in') as HTMLInputElement | null;
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    });
+
+    el.querySelectorAll('.cg-search-hit').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedId = (b as HTMLElement).dataset.id!;
+        wb?.selectObject(this.selectedId);
+        this.renderEditPanel();
+      });
+    });
+
+    el.querySelectorAll('.cg-layer-chk').forEach((chk) => {
+      chk.addEventListener('change', (e) => {
+        const lid = (chk as HTMLElement).dataset.lid!;
+        this.layerManager.setLayerVisibility(lid, (e.target as HTMLInputElement).checked);
+      });
+    });
+
+    el.querySelector('#cg-layer-save-preset')?.addEventListener('click', () => {
+      const preset = this.layerManager.savePreset(`${this.activeSystem.name} Layers`);
+      this.showToast(`Saved layer preset "${preset.name}"`);
+    });
+
+    el.querySelector('#cg-meas-dist')?.addEventListener('click', () => {
+      const ent = this.activeSystem.entities.find((x) => x.id === this.selectedId);
+      const targetPos: [number, number, number] = ent ? ent.position : [18, 0, 12];
+      const meas = measureDistance([0, 0, 0], targetPos, 'compressed_visual');
+      this.cgState.measurements.push(meas);
+      this.showToast(`Measured ${meas.value} ${meas.unit}`);
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-stylus-toggle')?.addEventListener('click', () => {
+      this.cgState.stylusMode = !this.cgState.stylusMode;
+      this.touchEngine.setStylusDrawingMode(this.cgState.stylusMode);
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-add-note')?.addEventListener('click', () => {
+      this.cgState.annotations.push({
+        id: `ann_${Date.now()}`,
+        title: `Survey Note #${this.cgState.annotations.length + 1}`,
+        kind: 'point',
+        inputSource: 'touch',
+        points: [[0, 0, 0]],
+        colorHex: '#38bdf8',
+        note: `Recorded in ${this.activeSystem.name}`,
+        createdAt: new Date().toISOString(),
+      });
+      this.showToast('Added spatial survey annotation');
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-fb-save')?.addEventListener('click', () => {
+      const pos: [number, number, number] = wb
+        ? [wb.camera.position.x, wb.camera.position.y, wb.camera.position.z]
+        : [0, 75, 130];
+      const tgt: [number, number, number] = wb
+        ? [wb.controls.target.x, wb.controls.target.y, wb.controls.target.z]
+        : [0, 0, 0];
+      const saved = this.fieldbook.saveEntry({
+        title: `${this.activeSystem.name} Survey`,
+        systemId: this.activeSystem.id,
+        contextNodeId: `ctx_sys_${this.activeSystem.id}`,
+        historicalYear: this.cgState.historicalYear,
+        cameraPosition: pos,
+        cameraTarget: tgt,
+        selectedEntityId: this.selectedId,
+        activeLens: this.cgState.activeLens,
+        visibleLayerIds: this.layerManager.listLayers().filter((l) => l.visible).map((l) => l.id),
+        annotations: this.cgState.annotations,
+        measurements: this.cgState.measurements,
+        sourceRefs: [this.activeSystem.isCanon ? 'Starsilk Canon Baseline' : 'Working Map'],
+        notes: 'Saved from Cartographer Edition',
+      });
+      this.showToast(`Fieldbook saved: ${saved.title}`);
+      this.renderEditPanel();
+    });
+
+    el.querySelectorAll('.cg-fb-load').forEach((b) => {
+      b.addEventListener('click', () => {
+        const entry = this.fieldbook.get((b as HTMLElement).dataset.fid!);
+        if (!entry) return;
+        this.cgState.historicalYear = entry.historicalYear;
+        this.applySpatialLens(entry.activeLens);
+        if (wb) {
+          wb.camera.position.set(...entry.cameraPosition);
+          wb.controls.target.set(...entry.cameraTarget);
+        }
+        this.showToast(`Restored Fieldbook "${entry.title}"`);
+      });
+    });
+
+    el.querySelector('#cg-crosshair-btn')?.addEventListener('click', () => {
+      this.setPrecisionCrosshair(!this.cgState.precisionCrosshair);
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-snap-in')?.addEventListener('change', (e) => {
+      this.cgState.snapGridSize = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+    });
+
+    el.querySelector('#cg-regen-unlocked')?.addEventListener('click', () => {
+      if (this.activeSystem.isCanon) return;
+      const res = regenerateUnlockedSystemComponents(this.activeSystem, Date.now() % 100000);
+      this.activeSystem = res.updated as LivingAllExtendedSystem;
+      this.callbacks.onSystemMutated(this.activeSystem);
+      this.showToast(`Regenerated ${res.regeneratedCount} bodies (${res.preservedLockedCount} locked kept)`);
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-ext-file')?.addEventListener('change', async (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      try {
+        const res = this.extensions.registerPackage(JSON.parse(await file.text()));
+        if (res.ok && res.pkg) {
+          this.showToast(`Loaded extension "${res.pkg.name}"`);
+          this.renderEditPanel();
+        } else {
+          this.showToast(res.errors[0] || 'Invalid extension');
+        }
+      } catch {
+        this.showToast('Failed to parse extension JSON');
+      }
+    });
+
+    el.querySelectorAll('.cg-ext-place').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (this.activeSystem.isCanon) return;
+        const cat = this.extensions.listCategories().find((c) => c.id === (b as HTMLElement).dataset.cid);
+        if (!cat) return;
+        const snapped = snapPositionToGrid([12, 2, -10], this.cgState.snapGridSize);
+        this.activeSystem.entities.push({
+          id: `ext_${cat.id}_${Date.now()}`,
+          name: cat.label,
+          kind: cat.baseKind,
+          assetId: cat.baseKind === 'platform' ? 'starsilk_platform_anchor' : 'starsilk_cruiser',
+          coordFrame: 'world',
+          position: snapped,
+          rotationDeg: [0, 0, 0],
+          scale: cat.defaultScale,
+          effectEnabled: false,
+          effectIntensity: 1,
+          effectReach: 1,
+          visible: true,
+          locked: false,
+        });
+        this.callbacks.onSystemMutated(this.activeSystem);
+        this.showToast(`Placed ${cat.label}`);
+        this.renderEditPanel();
+      });
+    });
+
+    el.querySelector('#cg-hist-year')?.addEventListener('input', (e) => {
+      this.cgState.historicalYear = Number((e.target as HTMLInputElement).value);
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-cmp-sys')?.addEventListener('change', (e) => {
+      this.cgState.compareTargetId = (e.target as HTMLSelectElement).value;
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-qual-sel')?.addEventListener('change', (e) => {
+      const q = (e.target as HTMLSelectElement).value as QualityPresetId;
+      this.renderGovernor.setPreset(q);
+      this.showToast(`Quality preset: ${q}`);
+      this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-interchange-exp')?.addEventListener('click', () => {
+      const pkg = exportSpatialInterchange(
+        this.activeSystem,
+        this.cgState.explicitRoutes,
+        this.fieldbook.list(this.activeSystem.id),
+        loadProductions(),
+      );
+      const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${this.activeSystem.id}.interchange.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.showToast('Exported Spatial Interchange v1');
+    });
+
+    el.querySelector('#cg-interchange-imp')?.addEventListener('change', async (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      try {
+        const res = validateAndImportSpatialInterchange(JSON.parse(await file.text()));
+        if (res.ok && res.pkg) {
+          const imported = this.store.importPackage({
+            schema: 'starsilk-scene-package/1',
+            exportedAt: res.pkg.exportedAt,
+            system: res.pkg.system,
+          });
+          if (imported.ok && imported.system) {
+            this.callbacks.onSelectSystem(imported.system.id);
+            this.showToast(`Imported interchange "${imported.system.name}"`);
+          }
+        } else {
+          this.showToast(res.errors[0] || 'Invalid interchange package');
+        }
+      } catch {
+        this.showToast('Failed to parse interchange JSON');
+      }
+    });
+  }
+
+  private registerCartographerCommands(): void {
+    this.commandRegistry.registerAll([
+      {
+        id: 'toggle_studio',
+        label: 'Toggle Studio',
+        shortLabel: 'Studio',
+        category: 'workspace',
+        shortcut: 'E',
+        execute: () => this.setEditOpen(!this.isEditOpen),
+      },
+      {
+        id: 'ws_survey',
+        label: 'Survey Workspace',
+        shortLabel: 'Survey',
+        category: 'workspace',
+        execute: () => {
+          this.cgState.workspace = 'survey';
+          this.setEditOpen(true);
+        },
+      },
+      {
+        id: 'ws_construct',
+        label: 'Construct Workspace',
+        shortLabel: 'Construct',
+        category: 'workspace',
+        execute: () => {
+          this.cgState.workspace = 'construct';
+          this.setEditOpen(true);
+        },
+      },
+      {
+        id: 'ws_inspect',
+        label: 'Inspect Workspace',
+        shortLabel: 'Inspect',
+        category: 'workspace',
+        execute: () => {
+          this.cgState.workspace = 'inspect';
+          this.setEditOpen(true);
+        },
+      },
+      {
+        id: 'ws_produce',
+        label: 'Produce Workspace',
+        shortLabel: 'Produce',
+        category: 'workspace',
+        execute: () => {
+          this.cgState.workspace = 'produce';
+          this.setEditOpen(true);
+        },
+      },
+      {
+        id: 'toggle_measure',
+        label: 'Crosshair Place',
+        shortLabel: 'Crosshair',
+        category: 'tool',
+        execute: () => this.setPrecisionCrosshair(!this.cgState.precisionCrosshair),
+      },
+      {
+        id: 'toggle_fieldbook',
+        label: 'Fieldbook Survey',
+        shortLabel: 'Fieldbook',
+        category: 'tool',
+        execute: () => {
+          this.cgState.workspace = 'survey';
+          this.setEditOpen(true);
+        },
+      },
+      {
+        id: 'toggle_secondary_view',
+        label: '2nd Viewport',
+        shortLabel: '2nd View',
+        category: 'view',
+        execute: () => {
+          this.isSecondaryOpen = !this.isSecondaryOpen;
+          this.renderSecondaryViewport();
+        },
+      },
+      {
+        id: 'pure_observation',
+        label: 'Pure Observation',
+        shortLabel: 'Pure View',
+        category: 'view',
+        execute: () => this.setPureObservation(true),
+      },
+      {
+        id: 'fork_map',
+        label: 'Fork Map',
+        shortLabel: 'Fork',
+        category: 'map',
+        execute: () => {
+          const { fork } = createMapFork(this.activeSystem, `${this.activeSystem.name} [Fork]`);
+          this.store.save(fork);
+          this.callbacks.onSelectSystem(fork.id);
+          this.showToast(`Forked "${fork.name}"`);
+        },
+      },
+    ]);
+  }
+
+  private applySpatialLens(lensId: SpatialLensId): void {
+    this.cgState.activeLens = lensId;
+    const spec = SPATIAL_LENSES[lensId];
+    for (const layer of this.layerManager.listLayers()) {
+      this.layerManager.setLayerVisibility(layer.id, spec.visibleLayerIds.includes(layer.id));
+    }
+    this.cgState.representation = spec.preferredRepresentation;
+    this.showToast(`Lens: ${spec.label} (data unchanged)`);
+    if (this.isEditOpen) this.renderEditPanel();
+    this.renderCommandDock();
+  }
+
+  private setPureObservation(enabled: boolean): void {
+    this.isPureObservation = enabled;
+    if (enabled) {
+      this.setEditOpen(false);
+      this.setPaletteOpen(false);
+      this.setFloatingBarOpen(false);
+      this.setAtlasOpen(false);
+      this.isSecondaryOpen = false;
+      this.renderSecondaryViewport();
+      this.mapBarEl.style.display = 'none';
+      this.mapPopoverEl.style.display = 'none';
+      this.commandDockEl.style.display = 'none';
+      this.obsRecoverEl.style.display = 'inline-flex';
+      this.callbacks.onCloseAllUi();
+    } else {
+      this.mapBarEl.style.display = 'flex';
+      this.commandDockEl.style.display = 'flex';
+      this.obsRecoverEl.style.display = 'none';
+      this.renderCommandDock();
+    }
+  }
+
+  private setPrecisionCrosshair(enabled: boolean): void {
+    this.cgState.precisionCrosshair = enabled;
+    this.touchEngine.setPrecisionPlacementMode(enabled);
+    if (!enabled) {
+      this.crosshairEl.style.display = 'none';
+      this.crosshairEl.innerHTML = '';
+      return;
+    }
+    const snapped = snapPositionToGrid([10, 0, 10], this.cgState.snapGridSize);
+    this.crosshairEl.style.display = 'flex';
+    this.crosshairEl.innerHTML = `
+      <div class="cg-reticle">+</div>
+      <div class="cg-crosshair-bar">
+        <span>Snap(${this.cgState.snapGridSize}): [${snapped.join(', ')}]</span>
+        <button id="cg-ch-confirm" class="wb-bar-btn" type="button" ${this.activeSystem.isCanon ? 'disabled' : ''}>Confirm Place</button>
+        <button id="cg-ch-cancel" class="wb-bar-btn" type="button">Cancel</button>
+      </div>
+    `;
+    this.crosshairEl.querySelector('#cg-ch-confirm')?.addEventListener('click', () => {
+      if (this.activeSystem.isCanon) return;
+      this.activeSystem.entities.push({
+        id: `ent_ch_${Date.now()}`,
+        name: 'Survey Marker',
+        kind: 'platform',
+        assetId: 'starsilk_platform_anchor',
+        coordFrame: 'world',
+        position: snapped,
+        rotationDeg: [0, 0, 0],
+        scale: 1,
+        effectEnabled: false,
+        effectIntensity: 1,
+        effectReach: 1,
+        visible: true,
+        locked: false,
+      });
+      this.callbacks.onSystemMutated(this.activeSystem);
+      this.showToast(`Placed marker at [${snapped.join(', ')}]`);
+      this.setPrecisionCrosshair(false);
+    });
+    this.crosshairEl.querySelector('#cg-ch-cancel')?.addEventListener('click', () => {
+      this.setPrecisionCrosshair(false);
+    });
+  }
+
+  private renderSecondaryViewport(): void {
+    if (!this.isSecondaryOpen) {
+      this.secondaryViewportEl.style.display = 'none';
+      this.secondaryViewportEl.innerHTML = '';
+      return;
+    }
+    this.secondaryViewportEl.style.display = 'block';
+    this.secondaryViewportEl.innerHTML = renderSecondaryViewportHtml(
+      this.activeSystem,
+      this.store.list(),
+      this.selectedId,
+      this.cgState,
+    );
+    this.secondaryViewportEl.querySelector('#cg-sv-close')?.addEventListener('click', () => {
+      this.isSecondaryOpen = false;
+      this.renderSecondaryViewport();
+    });
+    this.secondaryViewportEl.querySelector('#cg-sv-mode')?.addEventListener('click', () => {
+      this.cgState.secondaryViewMode =
+        this.cgState.secondaryViewMode === 'overhead' ? 'sector' : 'overhead';
+      this.renderSecondaryViewport();
+    });
+  }
+
+  private renderCommandDock(): void {
+    if (this.isPureObservation) {
+      this.commandDockEl.style.display = 'none';
+      return;
+    }
+    this.commandDockEl.style.display = 'flex';
+    this.commandDockEl.classList.toggle('left-handed', this.cgState.leftHanded);
+    const favs = this.commandRegistry.listFavorites();
+    this.commandDockEl.innerHTML = `
+      ${favs.map((c) => `<button class="wb-dock-btn" data-cid="${c.id}" type="button">${c.shortLabel}</button>`).join('')}
+      <button id="cg-dock-actions" class="wb-dock-btn" type="button">Actions</button>
+      <button id="cg-dock-hand" class="wb-dock-btn" type="button">${this.cgState.leftHanded ? 'Right-Hand' : 'Left-Hand'}</button>
+    `;
+    this.commandDockEl.querySelectorAll('.wb-dock-btn[data-cid]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const cid = (b as HTMLElement).dataset.cid!;
+        this.commandRegistry.execute(cid, this.activeSystem.isCanon);
+      });
+    });
+    this.commandDockEl.querySelector('#cg-dock-actions')?.addEventListener('click', () => {
+      this.openContextMenu();
+    });
+    this.commandDockEl.querySelector('#cg-dock-hand')?.addEventListener('click', () => {
+      this.cgState.leftHanded = !this.cgState.leftHanded;
+      this.renderCommandDock();
+    });
+  }
+
+  private openContextMenu(): void {
+    const isVisible = this.contextMenuEl.style.display === 'flex';
+    if (isVisible) {
+      this.contextMenuEl.style.display = 'none';
+      return;
+    }
+    this.contextMenuEl.style.display = 'flex';
+    this.contextMenuEl.innerHTML = `
+      <div class="wb-pop-title">Contextual Actions (${this.selectedId || this.activeSystem.name})</div>
+      <button id="cg-ctx-inspect" class="wb-bar-btn" type="button">Inspect Selected</button>
+      <button id="cg-ctx-fork" class="wb-bar-btn" type="button">Create Living Map Fork</button>
+      <button id="cg-ctx-lens" class="wb-bar-btn" type="button">Cycle Spatial Lens (${this.cgState.activeLens})</button>
+      <button id="cg-ctx-sk" class="wb-bar-btn" type="button">Star Knife Prompt</button>
+      <button id="cg-ctx-close" class="wb-bar-btn" type="button">Close</button>
+    `;
+    this.contextMenuEl.querySelector('#cg-ctx-inspect')?.addEventListener('click', () => {
+      this.contextMenuEl.style.display = 'none';
+      this.cgState.workspace = 'inspect';
+      this.setEditOpen(true);
+    });
+    this.contextMenuEl.querySelector('#cg-ctx-fork')?.addEventListener('click', () => {
+      this.contextMenuEl.style.display = 'none';
+      this.commandRegistry.execute('fork_map', false);
+    });
+    this.contextMenuEl.querySelector('#cg-ctx-lens')?.addEventListener('click', () => {
+      const order: SpatialLensId[] = ['geographic', 'historical', 'tactical', 'infrastructure', 'canon', 'production'];
+      const next = order[(order.indexOf(this.cgState.activeLens) + 1) % order.length];
+      this.applySpatialLens(next);
+      this.contextMenuEl.style.display = 'none';
+    });
+    this.contextMenuEl.querySelector('#cg-ctx-sk')?.addEventListener('click', () => {
+      this.contextMenuEl.style.display = 'none';
+      this.openStarKnifePrompt(this.activeSystem.stars[0]?.id || 'star_primary');
+    });
+    this.contextMenuEl.querySelector('#cg-ctx-close')?.addEventListener('click', () => {
+      this.contextMenuEl.style.display = 'none';
+    });
   }
 
   private bindEditEvents(): void {

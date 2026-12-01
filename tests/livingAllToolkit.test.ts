@@ -24,11 +24,27 @@ describe('Living All Ecosystem Toolkit Suite', () => {
     expect(diff.avgScarDelta).toBe(0.5);
   });
 
-  it('builds Sector Atlas graph and propagates collapse across linked Hookshot routes', () => {
+  it('builds Sector Atlas graph only from explicit routes (never implicit gate adjacency) and propagates collapse', () => {
     const s1 = buildShowcaseLocation('showcase_the_network');
     const s2 = buildShowcaseLocation('showcase_the_last_light');
-    const graph = buildSectorGraph([s1, s2]);
-    expect(graph.nodes.length).toBe(2);
+
+    // Without explicit routes, gate-bearing systems produce 0 fabricated edges
+    const noRoutesGraph = buildSectorGraph([s1, s2]);
+    expect(noRoutesGraph.nodes.length).toBe(2);
+    expect(noRoutesGraph.edges.length).toBe(0);
+    expect(noRoutesGraph.nodes.every((n) => n.schematicOnly && !n.positionKnown)).toBe(true);
+
+    const graph = buildSectorGraph([s1, s2], [
+      {
+        id: 'route_net_last',
+        fromSystemId: s1.id,
+        toSystemId: s2.id,
+        label: 'Verified Hookshot Corridor',
+        directional: true,
+        status: 'confirmed',
+        evidenceStatus: 'confirmed',
+      },
+    ]);
     expect(graph.edges.length).toBe(1);
     expect(graph.edges[0].severed).toBe(false);
 

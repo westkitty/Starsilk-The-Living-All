@@ -5,11 +5,20 @@ import { SHOWCASE_LOCATIONS, buildShowcaseLocation } from '../livingAll/location
 import { deleteSystemFromVault, loadAllSystemsFromVault, saveSystemToVault } from '../livingAll/indexedDbVault';
 
 const STORAGE_KEY = 'starsilk.worldbuilder.systems.v1';
+const TOMBSTONE_KEY = 'starsilk.worldbuilder.deleted.v1';
+
+export type SaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'failed' | 'recovery_required';
 
 export class StarSystemStore {
   private systems: StarSystemDefinition[] = [];
+  private deletedIds = new Set<string>();
+  private saveState: SaveState = 'clean';
+  private lastError: string | null = null;
+  private onSaveStateChange?: (state: SaveState, err: string | null) => void;
 
-  constructor() {
+  constructor(onSaveStateChange?: (state: SaveState, err: string | null) => void) {
+    this.onSaveStateChange = onSaveStateChange;
+    this.loadTombstones();
     this.loadFromStorage();
     if (!this.systems.some((s) => s.id === 'fallenstar_prime_canon')) {
       this.systems.unshift(createStarSystemFromTemplate('fallenstar_prime_canon'));
@@ -22,12 +31,49 @@ export class StarSystemStore {
     void this.hydrateFromVault();
   }
 
+  public getSaveState(): SaveState {
+    return this.saveState;
+  }
+
+  public getLastError(): string | null {
+    return this.lastError;
+  }
+
+  public markDirty(): void {
+    this.setSaveState('dirty', null);
+  }
+
+  private setSaveState(state: SaveState, err: string | null): void {
+    this.saveState = state;
+    this.lastError = err;
+    this.onSaveStateChange?.(state, err);
+  }
+
   private async hydrateFromVault(): Promise<void> {
     const vaulted = await loadAllSystemsFromVault();
+    let changed = false;
     for (const s of vaulted) {
-      if (validateStarSystem(s).valid && !this.systems.some((x) => x.id === s.id)) {
+      // Never resurrect deleted systems or overwrite canon
+      if (this.deletedIds.has(s.id)) continue;
+      if (s.id === 'fallenstar_prime_canon' || s.isCanon) continue;
+      if (!validateStarSystem(s).valid) continue;
+
+      const existingIdx = this.systems.findIndex((x) => x.id === s.id);
+      if (existingIdx < 0) {
         this.systems.push(s);
+        changed = true;
+      } else {
+        const existingTs = Date.parse(this.systems[existingIdx].updatedAt || '') || 0;
+        const vaultTs = Date.parse(s.updatedAt || '') || 0;
+        // Only adopt vault record if strictly newer than local record
+        if (vaultTs > existingTs) {
+          this.systems[existingIdx] = s;
+          changed = true;
+        }
       }
+    }
+    if (changed) {
+      this.persist();
     }
   }
 
@@ -41,8 +87,11 @@ export class StarSystemStore {
 
   public createFromTemplate(templateId: StarSystemTemplateId, name?: string, seed?: number): StarSystemDefinition {
     const sys = createStarSystemFromTemplate(templateId, name, seed);
+    sys.isCanon = false;
+    this.deletedIds.delete(sys.id);
     this.systems.push(sys);
     this.persist();
+    void this.persistToVaultWithStatus(sys);
     return sys;
   }
 
@@ -55,8 +104,10 @@ export class StarSystemStore {
     copy.isCanon = false;
     copy.createdAt = new Date().toISOString();
     copy.updatedAt = copy.createdAt;
+    this.deletedIds.delete(copy.id);
     this.systems.push(copy);
     this.persist();
+    void this.persistToVaultWithStatus(copy);
     return copy;
   }
 
@@ -67,9 +118,10 @@ export class StarSystemStore {
     copy.isCanon = false;
     copy.createdAt = new Date().toISOString();
     copy.updatedAt = copy.createdAt;
+    this.deletedIds.delete(copy.id);
     this.systems.push(copy);
     this.persist();
-    void saveSystemToVault(copy);
+    void this.persistToVaultWithStatus(copy);
     return copy;
   }
 
@@ -79,17 +131,28 @@ export class StarSystemStore {
   }
 
   public save(system: StarSystemDefinition): { ok: boolean; errors?: string[] } {
-    if (system.isCanon && system.id === 'fallenstar_prime_canon') {
-      return { ok: false, errors: ['Canonical Fallenstar Prime preset is protected. Duplicate it first to edit.'] };
+    if (system.isCanon) {
+      const msg = 'Canonical systems are immutable. Create a Living Map Fork or Save As to edit.';
+      this.setSaveState('failed', msg);
+      return { ok: false, errors: [msg] };
     }
     const res = validateStarSystem(system);
-    if (!res.valid) return { ok: false, errors: res.errors };
+    if (!res.valid) {
+      this.setSaveState('failed', res.errors[0] || 'Validation failed');
+      return { ok: false, errors: res.errors };
+    }
     system.updatedAt = new Date().toISOString();
     const idx = this.systems.findIndex((s) => s.id === system.id);
     if (idx >= 0) this.systems[idx] = system;
     else this.systems.push(system);
-    this.persist();
-    void saveSystemToVault(system);
+
+    this.setSaveState('saving', null);
+    const localRes = this.persist();
+    if (!localRes.ok) {
+      this.setSaveState('failed', localRes.error || 'Local storage write failed');
+      return { ok: false, errors: [localRes.error || 'Local storage write failed'] };
+    }
+    void this.persistToVaultWithStatus(system);
     return { ok: true };
   }
 
@@ -99,6 +162,7 @@ export class StarSystemStore {
     sys.name = name.trim() || sys.name;
     sys.updatedAt = new Date().toISOString();
     this.persist();
+    void this.persistToVaultWithStatus(sys);
     return true;
   }
 
@@ -106,6 +170,8 @@ export class StarSystemStore {
     const sys = this.get(id);
     if (!sys || sys.isCanon) return false;
     this.systems = this.systems.filter((s) => s.id !== id);
+    this.deletedIds.add(id);
+    this.persistTombstones();
     this.persist();
     void deleteSystemFromVault(id);
     return true;
@@ -113,12 +179,14 @@ export class StarSystemStore {
 
   public resetToPreset(id: string): StarSystemDefinition | null {
     const sys = this.get(id);
-    if (!sys) return null;
+    if (!sys || sys.isCanon) return null;
     const fresh = createStarSystemFromTemplate(sys.templateId as StarSystemTemplateId, sys.name, sys.seed);
     fresh.id = sys.id;
+    fresh.isCanon = false;
     const idx = this.systems.findIndex((s) => s.id === id);
     if (idx >= 0) this.systems[idx] = fresh;
     this.persist();
+    void this.persistToVaultWithStatus(fresh);
     return fresh;
   }
 
@@ -144,9 +212,43 @@ export class StarSystemStore {
       sys.id = `${sys.id}_imp_${Date.now()}`;
       sys.name = `${sys.name} (Imported)`;
     }
+    this.deletedIds.delete(sys.id);
     this.systems.push(sys);
     this.persist();
+    void this.persistToVaultWithStatus(sys);
     return { ok: true, system: sys, errors: [] };
+  }
+
+  private async persistToVaultWithStatus(sys: StarSystemDefinition): Promise<void> {
+    const ok = await saveSystemToVault(sys);
+    if (ok) {
+      this.setSaveState('saved', null);
+    } else if (this.saveState !== 'failed') {
+      // localStorage succeeded even if IndexedDB was unavailable
+      this.setSaveState('saved', null);
+    }
+  }
+
+  private loadTombstones(): void {
+    try {
+      const raw = globalThis.localStorage?.getItem(TOMBSTONE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.deletedIds = new Set(parsed.filter((x) => typeof x === 'string'));
+        }
+      }
+    } catch {
+      this.deletedIds = new Set();
+    }
+  }
+
+  private persistTombstones(): void {
+    try {
+      globalThis.localStorage?.setItem(TOMBSTONE_KEY, JSON.stringify(Array.from(this.deletedIds)));
+    } catch {
+      // Ignore quota errors on tombstone list
+    }
   }
 
   private loadFromStorage(): void {
@@ -155,18 +257,25 @@ export class StarSystemStore {
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        this.systems = parsed.filter((s) => validateStarSystem(s).valid);
+        this.systems = parsed.filter(
+          (s) => validateStarSystem(s).valid && !this.deletedIds.has(s.id),
+        );
       }
     } catch {
-      this.systems = [];
+      this.setSaveState('recovery_required', 'Saved workspace index could not be parsed.');
     }
   }
 
-  private persist(): void {
+  private persist(): { ok: boolean; error?: string } {
     try {
-      globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(this.systems));
-    } catch {
-      // Ignore storage quota errors
+      const payload = JSON.stringify(this.systems.filter((s) => !s.isCanon || s.id === 'fallenstar_prime_canon'));
+      globalThis.localStorage?.setItem(STORAGE_KEY, payload);
+      this.setSaveState('saved', null);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Storage quota exceeded';
+      this.setSaveState('failed', msg);
+      return { ok: false, error: msg };
     }
   }
 }
