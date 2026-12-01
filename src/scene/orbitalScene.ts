@@ -780,6 +780,7 @@ export class OrbitalScene {
       engine.timeElapsed,
       isActivelyFeeding,
       this.followedPacketId,
+      engine.isRingthroatAnchored(),
     );
 
     let followedPacket = engine.packets.find((p) => p.id === this.followedPacketId) ?? null;

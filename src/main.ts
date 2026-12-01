@@ -88,9 +88,8 @@ const hud = new HudController(hudHost, {
   },
   onChangeScenario: (scenario: ScenarioId) => {
     engine.reset(scenario, 303);
-    engine.step(6.0);
-    selectedPacketId = engine.packets[0]?.id ?? null;
-    scene.setFollowedPacketId(selectedPacketId);
+    selectedPacketId = null;
+    scene.setFollowedPacketId(null);
   },
   onChangeCameraMode: (mode) => {
     cameraMode = mode;

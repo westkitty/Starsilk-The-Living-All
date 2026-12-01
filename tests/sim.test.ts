@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OrbitalConstructionEngine } from '../src/sim/engine';
+import { RINGTHROAT_ANCHOR_TIME } from '../src/sim/forceComposition';
 import { SEGMENT_COUNT } from '../src/sim/types';
 
 describe('OrbitalConstructionEngine', () => {
@@ -9,7 +10,7 @@ describe('OrbitalConstructionEngine', () => {
     expect(initial.conservationError).toBeLessThan(1e-6);
     expect(initial.preparedFeedstock).toBeCloseTo(initial.initialTotalMass, 6);
 
-    for (let step = 0; step < 300; step++) {
+    for (let step = 0; step < 620; step++) {
       engine.step(0.5);
       const acc = engine.getMaterialAccounting();
       expect(acc.conservationError).toBeLessThan(1e-6);
@@ -19,14 +20,23 @@ describe('OrbitalConstructionEngine', () => {
     expect(finalAcc.stabilizedBloodRing).toBeGreaterThan(finalAcc.initialTotalMass * 0.8);
   });
 
-  it('2. grows segments proportionally to transferred material and starts empty', () => {
+  it('2. grows segments proportionally to transferred material and starts empty until Ringthroat arrives', () => {
     const engine = new OrbitalConstructionEngine('standard', 303);
     for (const seg of engine.segments) {
       expect(seg.materialInventory).toBe(0);
       expect(seg.coverage).toBe(0);
     }
+    expect(engine.isRingthroatAnchored()).toBe(false);
 
+    // Before Ringthroat arrives, no packets launch and no segments populate
     engine.step(6.0);
+    expect(engine.packets).toHaveLength(0);
+    expect(engine.isRingthroatAnchored()).toBe(false);
+    expect(engine.segments.every((s) => s.materialInventory === 0)).toBe(true);
+
+    // After Ringthroat anchors, extrusion begins and populates segments
+    engine.step(RINGTHROAT_ANCHOR_TIME);
+    expect(engine.isRingthroatAnchored()).toBe(true);
     const populated = engine.segments.filter(
       (s) => s.looseMass + s.shapedMass + s.connectedMass + s.stabilizedMass > 0,
     );
@@ -36,7 +46,7 @@ describe('OrbitalConstructionEngine', () => {
 
   it('3. handles zero-feedstock and interrupted scenario without silently completing', () => {
     const engine = new OrbitalConstructionEngine('interrupted', 303);
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 450; i++) {
       engine.step(0.5);
     }
 
@@ -54,7 +64,7 @@ describe('OrbitalConstructionEngine', () => {
 
     // Cutting feedstock manually in standard mode also halts upstream mass creation
     const std = new OrbitalConstructionEngine('standard', 303);
-    std.step(5.0);
+    std.step(RINGTHROAT_ANCHOR_TIME + 5.0);
     std.setFeedstockCut(true);
     const before = std.getMaterialAccounting();
     for (let i = 0; i < 60; i++) std.step(0.5);
@@ -64,13 +74,17 @@ describe('OrbitalConstructionEngine', () => {
     expect(std.getCompletionStatus().isComplete).toBe(false);
   });
 
-  it('4. sweeps sequentially from segment 71 downward as planet outpaces ring and welds adjacent seams', () => {
+  it('4. sweeps sequentially downward from the Ringthroat maw as planet outpaces ring and welds adjacent seams', () => {
     const engine = new OrbitalConstructionEngine('standard', 303);
-    engine.step(14.0);
+    engine.step(RINGTHROAT_ANCHOR_TIME + 14.0);
     const arcs = engine.getIncompleteArcs();
     expect(arcs.length).toBeGreaterThanOrEqual(1);
-    expect(engine.segments[71].materialInventory).toBeGreaterThan(0.5);
-    expect(engine.segments[70].materialInventory).toBeGreaterThan(0.5);
+    const populated = engine.segments.filter((s) => s.materialInventory > 0.5);
+    expect(populated.length).toBeGreaterThanOrEqual(2);
+    const hasAdjacentPair = engine.segments.some(
+      (s, idx) => s.materialInventory > 0.5 && engine.segments[(idx + 1) % SEGMENT_COUNT].materialInventory > 0.5,
+    );
+    expect(hasAdjacentPair).toBe(true);
 
     const closedSome = engine.segments.some((s) => s.seamRightClosed);
     expect(closedSome).toBe(true);
@@ -106,7 +120,7 @@ describe('OrbitalConstructionEngine', () => {
 
   it('6. reaches full stabilized completion in standard scenario with all 72 seams welded', () => {
     const engine = new OrbitalConstructionEngine('standard', 303);
-    for (let i = 0; i < 360; i++) {
+    for (let i = 0; i < 640; i++) {
       engine.step(0.5);
     }
 

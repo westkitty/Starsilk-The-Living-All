@@ -18,6 +18,7 @@ import {
 import { createMulberry32, fbm1D } from './prng';
 import {
   DrakkenCampaignState,
+  RINGTHROAT_ANCHOR_TIME,
   cloneCampaignState,
   createInitialCampaignState,
   stepCampaignState,
@@ -158,6 +159,14 @@ export class OrbitalConstructionEngine {
     this.feedstockCut = cut;
   }
 
+  public isRingthroatAnchored(): boolean {
+    const rt = this.campaign.units.find((u) => u.id === '029_ringthroat');
+    if (rt && (rt.activityState === 'active' || rt.activityState === 'departing')) {
+      return true;
+    }
+    return this.timeElapsed >= RINGTHROAT_ANCHOR_TIME;
+  }
+
   public step(dt: number): void {
     if (dt <= 0) return;
     let remaining = dt;
@@ -198,8 +207,9 @@ export class OrbitalConstructionEngine {
     this.planetRotationAngle = (this.planetRotationAngle + PLANET_ANGULAR_VELOCITY * dt) % (Math.PI * 2);
     this.ringRotationAngle = (this.ringRotationAngle + RING_ANGULAR_VELOCITY * dt) % (Math.PI * 2);
 
-    // Stage 1 -> 2: Gorevault prepared feedstock -> Ringthroat queued material
-    if (!this.feedstockCut && this.preparedFeedstock > 0) {
+    // Stage 1 -> 2: Gorevault prepared feedstock -> Ringthroat queued material (gated until Ringthroat arrives)
+    const ringthroatArrived = this.timeElapsed >= RINGTHROAT_ANCHOR_TIME;
+    if (ringthroatArrived && !this.feedstockCut && this.preparedFeedstock > 0) {
       const queueCap = 45.0;
       const room = Math.max(0, queueCap - this.queuedMaterial);
       const transfer = Math.min(this.preparedFeedstock, FEED_RATE * dt, room);
@@ -211,9 +221,11 @@ export class OrbitalConstructionEngine {
 
     // Stage 2 -> 3: Ringthroat launches discrete material packets into atmospheric transit
     this.launchCooldown -= dt;
-    const canLaunchNormal = this.queuedMaterial >= MIN_PACKET_MASS;
+    const canLaunchNormal = ringthroatArrived && this.queuedMaterial >= MIN_PACKET_MASS;
     const canLaunchRemainder =
-      (this.feedstockCut || this.preparedFeedstock <= 1e-9) && this.queuedMaterial > 1e-6;
+      ringthroatArrived &&
+      (this.feedstockCut || this.preparedFeedstock <= 1e-9) &&
+      this.queuedMaterial > 1e-6;
 
     if (this.launchCooldown <= 0 && (canLaunchNormal || canLaunchRemainder)) {
       const targetSeg = this.selectNextTargetSegment();

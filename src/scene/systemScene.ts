@@ -535,7 +535,13 @@ export class SystemScene {
       const handle = this.drakkenHandles.get(unit.id);
       if (!handle) continue;
 
-      handle.group.visible = unit.id !== '029_ringthroat';
+      if (unit.activityState === 'deep_space_staging') {
+        handle.group.visible = false;
+      } else if (unit.id === '029_ringthroat') {
+        handle.group.visible = unit.activityState === 'approaching_deep_space';
+      } else {
+        handle.group.visible = true;
+      }
       handle.group.position.set(unit.position.x, unit.position.y, unit.position.z);
       targetVec.set(
         unit.position.x + unit.heading.x,

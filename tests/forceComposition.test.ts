@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { OrbitalConstructionEngine } from '../src/sim/engine';
-import { DrakkenStrainId, SystemBodyId } from '../src/sim/forceComposition';
+import {
+  DrakkenStrainId,
+  RINGTHROAT_ANCHOR_TIME,
+  RINGTHROAT_ARRIVAL_START_TIME,
+  SystemBodyId,
+} from '../src/sim/forceComposition';
 
 const EXPECTED_STRAIN_IDS: DrakkenStrainId[] = [
   '005_tremorhound',
@@ -113,7 +118,7 @@ describe('Drakken Force Composition Simulation', () => {
     );
     expect(midActiveBodies.size).toBeGreaterThanOrEqual(2);
 
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 260; i++) {
       engine.step(0.5);
     }
 
@@ -138,5 +143,55 @@ describe('Drakken Force Composition Simulation', () => {
 
     expect(engine.campaign.gasTransfer.cumulativeTransferred).toBe(expectedGas);
     expect(engine.campaign.units[7].position).toEqual(expectedPos);
+  });
+
+  it('starts at t=0 with zero active Drakken, delays Ringthroat until arrival, and embeds planetary Drakken inside/onto planets', () => {
+    const engine = new OrbitalConstructionEngine('standard', 303);
+    // At t = 0, ALL 15 Drakken (including 029_ringthroat) are staged in deep space
+    expect(engine.campaign.units.every((u) => u.activityState === 'deep_space_staging')).toBe(true);
+    expect(engine.campaign.units.every((u) => u.approachProgress === 0)).toBe(true);
+    expect(engine.isRingthroatAnchored()).toBe(false);
+
+    // Advance to Ringthroat mid-approach
+    const midApproach = RINGTHROAT_ARRIVAL_START_TIME + 4.0;
+    for (let i = 0; i < Math.floor(midApproach * 2); i++) {
+      engine.step(0.5);
+    }
+    const rtMid = engine.campaign.units.find((u) => u.id === '029_ringthroat')!;
+    expect(rtMid.activityState).toBe('approaching_deep_space');
+    expect(rtMid.approachProgress).toBeGreaterThan(0);
+    expect(rtMid.approachProgress).toBeLessThan(1);
+    expect(engine.isRingthroatAnchored()).toBe(false);
+
+    // Advance past RINGTHROAT_ANCHOR_TIME so all planetary Drakken are active
+    for (let i = 0; i < 30; i++) {
+      engine.step(0.5);
+    }
+    expect(engine.timeElapsed).toBeGreaterThanOrEqual(RINGTHROAT_ANCHOR_TIME);
+    expect(engine.isRingthroatAnchored()).toBe(true);
+
+    const planetaryIds: DrakkenStrainId[] = [
+      '005_tremorhound',
+      '007_quarrymind',
+      '003_fault_tongue',
+      '001_magma_pleuron',
+      '012_vortenbray',
+      '009_cloudmaw',
+      '008_aerokarst',
+      '010_atmantid',
+      '024_currenthalo',
+      '043_harborhex',
+      '044_gorevault',
+    ];
+    for (const id of planetaryIds) {
+      const unit = engine.campaign.units.find((u) => u.id === id)!;
+      const body = engine.campaign.bodies[unit.targetBodyId];
+      const dist = Math.hypot(
+        unit.position.x - body.position.x,
+        unit.position.y - body.position.y,
+        unit.position.z - body.position.z,
+      );
+      expect(dist).toBeLessThanOrEqual(body.radius * 1.04);
+    }
   });
 });

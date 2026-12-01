@@ -279,6 +279,7 @@ export class ExtrusionSystem {
     bodyRoot.add(this.mistPoints);
 
     this.planetAnchorGroup.add(bodyRoot);
+    this.planetAnchorGroup.visible = false;
 
     // 6. Selectable Material Packet pool (world-space)
     const bolusGeo = new THREE.DodecahedronGeometry(0.24, 0);
@@ -334,7 +335,9 @@ export class ExtrusionSystem {
     timeElapsed: number,
     isActivelyFeeding: boolean,
     selectedPacketId: number | null,
+    ringthroatAnchored = true,
   ): void {
+    this.planetAnchorGroup.visible = ringthroatAnchored;
     this.planetAnchorGroup.rotation.y = planetRotationAngle;
 
     // Organic living neck & head flex/undulation so Ringthroat feels fluid rather than rigid

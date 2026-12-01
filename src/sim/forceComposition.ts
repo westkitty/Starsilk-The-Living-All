@@ -18,6 +18,10 @@ import {
   stepSpacecraftState,
 } from './spacecraft';
 
+export const RINGTHROAT_ARRIVAL_START_TIME = 122.0;
+export const RINGTHROAT_APPROACH_DURATION = 14.0;
+export const RINGTHROAT_ANCHOR_TIME = RINGTHROAT_ARRIVAL_START_TIME + RINGTHROAT_APPROACH_DURATION;
+
 export type SystemBodyId =
   | 'fallenstar_prime'
   | 'donor_gas_giant'
@@ -409,10 +413,10 @@ const UNIT_BLUEPRINTS: UnitBlueprint[] = [
     departureBehavior: 'Retracts orbital maw and enters dormancy once all 72 Blood Ring seams weld shut',
     dependencies: ['044_gorevault', '043_harborhex'],
     initialTarget: 'fallenstar_prime',
-    deepSpaceOrigin: { x: 10.2, y: 0, z: 0 },
-    arrivalStartTime: 0,
-    approachDuration: 0.1,
-    initialConsequence: 'Anchored over Gorevault; extruding Blood Ring slurry into orbit',
+    deepSpaceOrigin: { x: 265, y: 92, z: -295 },
+    arrivalStartTime: RINGTHROAT_ARRIVAL_START_TIME,
+    approachDuration: RINGTHROAT_APPROACH_DURATION,
+    initialConsequence: 'Deep-space staging; awaiting Gorevault & Harborhex surface preparation',
   },
 ];
 
@@ -580,7 +584,7 @@ export function createInitialCampaignState(): DrakkenCampaignState {
       assignedFunction: bp.assignedFunction,
       departureBehavior: bp.departureBehavior,
       dependencies: [...bp.dependencies],
-      activityState: bp.id === '029_ringthroat' ? 'active' : 'deep_space_staging',
+      activityState: 'deep_space_staging',
       targetBodyId: bp.initialTarget,
       originBodyId: null,
       position: cloneVec3(bp.deepSpaceOrigin),
@@ -589,7 +593,7 @@ export function createInitialCampaignState(): DrakkenCampaignState {
         y: targetPos.y - bp.deepSpaceOrigin.y,
         z: targetPos.z - bp.deepSpaceOrigin.z,
       }),
-      approachProgress: bp.id === '029_ringthroat' ? 1 : 0,
+      approachProgress: 0,
       operationProgress: 0,
       environmentalConsequence: bp.initialConsequence,
       ...(bp.id === '031_nullthorn' ? { wreckageArmorCount: 0 } : {}),
@@ -689,51 +693,36 @@ export function stepCampaignState(
   for (const unit of state.units) {
     const bp = getBlueprint(unit.id);
 
-    // Special case: 029 RINGTHROAT is anchored on Fallenstar Prime and synchronized with the Blood Ring engine
-    if (unit.id === '029_ringthroat') {
-      const worldAngle = -planetRotationAngle;
-      const nx = Math.cos(worldAngle);
-      const nz = Math.sin(worldAngle);
-      unit.position = {
-        x: prime.position.x + nx * 13.5,
-        y: prime.position.y + 0.4,
-        z: prime.position.z + nz * 13.5,
-      };
-      unit.heading = { x: nx, y: 0, z: nz };
-      unit.approachProgress = 1;
-      unit.operationProgress = clamp01(ringCompletionRatio);
-      if (ringCompletionRatio >= 0.995 && activePacketCount === 0) {
-        unit.activityState = 'departing';
-        unit.environmentalConsequence =
-          'Blood Ring closed & stabilized (72/72 seams); retracting orbital extrusion maw';
-      } else {
-        unit.activityState = 'active';
-        unit.environmentalConsequence =
-          activePacketCount > 0
-            ? `Extruding vitrification slurry (${activePacketCount} packets in transit)`
-            : 'Holding orbital compression & cooling alignment';
-      }
-      continue;
-    }
-
     // Physical deep-space approach (NO Hookshot or instantaneous entry)
-    if (timeElapsed < bp.arrivalStartTime) {
+    const forceRingthroatAnchored =
+      unit.id === '029_ringthroat' && (ringCompletionRatio > 0.001 || activePacketCount > 0);
+
+    if (!forceRingthroatAnchored && timeElapsed < bp.arrivalStartTime) {
       unit.activityState = 'deep_space_staging';
       unit.approachProgress = 0;
       unit.position = cloneVec3(bp.deepSpaceOrigin);
       continue;
     }
 
-    if (unit.approachProgress < 1) {
+    if (forceRingthroatAnchored) {
+      unit.approachProgress = 1;
+    } else if (unit.approachProgress < 1) {
       unit.activityState = 'approaching_deep_space';
       unit.approachProgress = clamp01(unit.approachProgress + dt / bp.approachDuration);
       const ease = 1 - Math.pow(1 - unit.approachProgress, 2.2);
       const destBody = state.bodies[unit.targetBodyId];
-      const destPos = {
-        x: destBody.position.x + destBody.radius * 1.65,
-        y: destBody.position.y + 2.5,
-        z: destBody.position.z + destBody.radius * 1.2,
-      };
+      const destPos =
+        unit.id === '029_ringthroat'
+          ? {
+              x: destBody.position.x + Math.cos(-planetRotationAngle) * destBody.radius * 0.98,
+              y: destBody.position.y + 0.4,
+              z: destBody.position.z + Math.sin(-planetRotationAngle) * destBody.radius * 0.98,
+            }
+          : {
+              x: destBody.position.x + destBody.radius * 0.95,
+              y: destBody.position.y + 0.5,
+              z: destBody.position.z + destBody.radius * 0.65,
+            };
       const nextPos = {
         x: lerp(bp.deepSpaceOrigin.x, destPos.x, ease),
         y: lerp(bp.deepSpaceOrigin.y, destPos.y, ease),
@@ -746,23 +735,53 @@ export function stepCampaignState(
       });
       unit.position = nextPos;
       if (unit.approachProgress < 1) {
+        if (unit.id === '029_ringthroat') {
+          unit.environmentalConsequence = 'Inbound from deep space to anchor on Gorevault caldera';
+        }
         continue;
       }
     }
 
     // Active / mobile operational behaviors by strain
     switch (unit.id) {
+      case '029_ringthroat': {
+        unit.targetBodyId = 'fallenstar_prime';
+        const worldAngle = -planetRotationAngle;
+        const nx = Math.cos(worldAngle);
+        const nz = Math.sin(worldAngle);
+        unit.position = {
+          x: prime.position.x + nx * (prime.radius * 0.98),
+          y: prime.position.y + 0.4,
+          z: prime.position.z + nz * (prime.radius * 0.98),
+        };
+        unit.heading = { x: nx, y: 0, z: nz };
+        unit.operationProgress = clamp01(ringCompletionRatio);
+        if (ringCompletionRatio >= 0.995 && activePacketCount === 0) {
+          unit.activityState = 'departing';
+          unit.environmentalConsequence =
+            'Blood Ring closed & stabilized (72/72 seams); retracting orbital extrusion maw';
+        } else {
+          unit.activityState = 'active';
+          unit.environmentalConsequence =
+            activePacketCount > 0
+              ? `Extruding vitrification slurry (${activePacketCount} packets in transit)`
+              : 'Anchored on Gorevault; holding orbital compression & cooling alignment';
+        }
+        break;
+      }
+
       case '005_tremorhound': {
         unit.targetBodyId = timeElapsed > 28 && timeElapsed < 48 ? 'inner_rocky_world' : 'fallenstar_prime';
         const body = state.bodies[unit.targetBodyId];
         const ang = timeElapsed * 0.35 + 0.4;
-        const off = computeOrbitOffset(body.radius, 1.18, ang, Math.sin(timeElapsed * 1.4) * 1.2);
+        const depthFactor = 0.86 + Math.sin(timeElapsed * 1.4) * 0.08;
+        const off = computeOrbitOffset(body.radius, depthFactor, ang, Math.sin(timeElapsed * 1.4) * 1.2);
         const nextPos = { x: body.position.x + off.x, y: body.position.y + off.y, z: body.position.z + off.z };
         unit.heading = normalizeVec3({ x: -Math.sin(ang), y: 0, z: Math.cos(ang) });
         unit.position = nextPos;
         unit.operationProgress = clamp01((timeElapsed - 7.5) / 28);
         unit.activityState = ringCompletionRatio > 0.92 ? 'departing' : 'active';
-        unit.environmentalConsequence = `Seismic fault mapping on ${body.name} (minor localized tremors)`;
+        unit.environmentalConsequence = `Sub-crustal seismic burrowing on ${body.name}`;
         break;
       }
 
@@ -770,7 +789,8 @@ export function stepCampaignState(
         unit.targetBodyId = timeElapsed > 24 ? 'fallenstar_prime' : 'outer_cryo_world';
         const body = state.bodies[unit.targetBodyId];
         const ang = timeElapsed * 0.28 + 2.2;
-        const off = computeOrbitOffset(body.radius, 1.24, ang, Math.cos(timeElapsed * 0.9) * 1.4);
+        const depthFactor = 0.88 + Math.sin(timeElapsed * 1.1 + 0.8) * 0.08;
+        const off = computeOrbitOffset(body.radius, depthFactor, ang, Math.cos(timeElapsed * 0.9) * 1.4);
         unit.heading = normalizeVec3({ x: -Math.sin(ang), y: 0, z: Math.cos(ang) });
         unit.position = { x: body.position.x + off.x, y: body.position.y + off.y, z: body.position.z + off.z };
         unit.operationProgress = clamp01((timeElapsed - 8.5) / 30);
@@ -807,7 +827,8 @@ export function stepCampaignState(
       case '012_vortenbray': {
         unit.targetBodyId = 'fallenstar_prime';
         const ang = timeElapsed * 0.55 + 0.7;
-        const off = computeOrbitOffset(prime.radius, 1.38, ang, Math.sin(timeElapsed * 1.1) * 2.5);
+        const depthFactor = 0.95 + Math.sin(timeElapsed * 1.5) * 0.05;
+        const off = computeOrbitOffset(prime.radius, depthFactor, ang, Math.sin(timeElapsed * 1.1) * 1.8);
         unit.heading = normalizeVec3({ x: -Math.sin(ang), y: 0.15, z: Math.cos(ang) });
         unit.position = { x: prime.position.x + off.x, y: prime.position.y + off.y, z: prime.position.z + off.z };
         prime.orbitalDefenseIntegrity = Math.max(0, prime.orbitalDefenseIntegrity - 0.018 * dt);
@@ -823,7 +844,8 @@ export function stepCampaignState(
         unit.targetBodyId = onPrime ? 'fallenstar_prime' : 'inner_rocky_world';
         const body = state.bodies[unit.targetBodyId];
         const ang = timeElapsed * 0.32 + 2.7;
-        const off = computeOrbitOffset(body.radius, 1.14, ang, Math.cos(timeElapsed * 1.2) * 1.5);
+        const depthFactor = 0.82 + Math.sin(timeElapsed * 1.6 + 1.5) * 0.12;
+        const off = computeOrbitOffset(body.radius, depthFactor, ang, Math.cos(timeElapsed * 1.2) * 1.2);
         unit.heading = normalizeVec3({ x: -Math.sin(ang), y: 0, z: Math.cos(ang) });
         unit.position = { x: body.position.x + off.x, y: body.position.y + off.y, z: body.position.z + off.z };
         body.tectonicScarring = clamp01(body.tectonicScarring + 0.024 * dt);
@@ -839,7 +861,8 @@ export function stepCampaignState(
         unit.targetBodyId = onPrime ? 'fallenstar_prime' : 'surviving_gas_giant';
         const body = state.bodies[unit.targetBodyId];
         const ang = timeElapsed * 0.36 + 4.4;
-        const off = computeOrbitOffset(body.radius, 1.22, ang, Math.sin(timeElapsed * 0.9) * 2.2);
+        const depthFactor = 0.96 + Math.sin(timeElapsed * 1.2 + 0.5) * 0.05;
+        const off = computeOrbitOffset(body.radius, depthFactor, ang, Math.sin(timeElapsed * 0.9) * 1.6);
         unit.heading = normalizeVec3({ x: -Math.sin(ang), y: 0, z: Math.cos(ang) });
         unit.position = { x: body.position.x + off.x, y: body.position.y + off.y, z: body.position.z + off.z };
         if (body.hasOceans) {
@@ -912,7 +935,8 @@ export function stepCampaignState(
       case '008_aerokarst': {
         unit.targetBodyId = 'donor_gas_giant';
         const ang = timeElapsed * 0.26;
-        const off = computeOrbitOffset(donor.radius, 1.35, ang, Math.sin(timeElapsed * 0.8) * 3.0);
+        const depthFactor = 0.84 + Math.sin(timeElapsed * 0.9 + 1.1) * 0.10;
+        const off = computeOrbitOffset(donor.radius, depthFactor, ang, Math.sin(timeElapsed * 0.8) * 2.0);
         unit.heading = normalizeVec3({ x: -Math.sin(ang), y: 0, z: Math.cos(ang) });
         unit.position = { x: donor.position.x + off.x, y: donor.position.y + off.y, z: donor.position.z + off.z };
 
@@ -936,7 +960,8 @@ export function stepCampaignState(
       case '001_magma_pleuron': {
         unit.targetBodyId = 'fallenstar_prime';
         const ang = timeElapsed * 0.24 + 5.1;
-        const off = computeOrbitOffset(prime.radius, 1.08, ang, -1.8 + Math.sin(timeElapsed * 1.1) * 1.2);
+        const depthFactor = 0.76 + Math.sin(timeElapsed * 1.3 + 2.1) * 0.14;
+        const off = computeOrbitOffset(prime.radius, depthFactor, ang, -1.2 + Math.sin(timeElapsed * 1.1) * 1.0);
         unit.heading = normalizeVec3({ x: -Math.sin(ang), y: 0, z: Math.cos(ang) });
         unit.position = { x: prime.position.x + off.x, y: prime.position.y + off.y, z: prime.position.z + off.z };
         prime.tectonicScarring = clamp01(prime.tectonicScarring + 0.016 * dt);
@@ -949,7 +974,8 @@ export function stepCampaignState(
       case '010_atmantid': {
         unit.targetBodyId = 'fallenstar_prime';
         const ang = -timeElapsed * 0.34 + 1.9;
-        const off = computeOrbitOffset(prime.radius, 1.32, ang, 3.0 + Math.cos(timeElapsed * 1.3) * 1.4);
+        const depthFactor = 0.94 + Math.sin(timeElapsed * 1.1 + 1.8) * 0.06;
+        const off = computeOrbitOffset(prime.radius, depthFactor, ang, 1.8 + Math.cos(timeElapsed * 1.3) * 1.0);
         unit.heading = normalizeVec3({ x: Math.sin(ang), y: 0, z: -Math.cos(ang) });
         unit.position = { x: prime.position.x + off.x, y: prime.position.y + off.y, z: prime.position.z + off.z };
 
@@ -974,7 +1000,8 @@ export function stepCampaignState(
       case '024_currenthalo': {
         unit.targetBodyId = 'fallenstar_prime';
         const ang = timeElapsed * 0.29 + 3.1;
-        const off = computeOrbitOffset(prime.radius, 1.20, ang, -2.6 + Math.cos(timeElapsed * 0.9) * 1.1);
+        const depthFactor = 0.90 + Math.sin(timeElapsed * 1.3 + 2.4) * 0.07;
+        const off = computeOrbitOffset(prime.radius, depthFactor, ang, -1.8 + Math.cos(timeElapsed * 0.9) * 0.9);
         unit.heading = normalizeVec3({ x: -Math.sin(ang), y: 0, z: Math.cos(ang) });
         unit.position = { x: prime.position.x + off.x, y: prime.position.y + off.y, z: prime.position.z + off.z };
         prime.hydrologicalShift = clamp01(prime.hydrologicalShift + 0.018 * dt);
@@ -987,7 +1014,8 @@ export function stepCampaignState(
       case '043_harborhex': {
         unit.targetBodyId = 'fallenstar_prime';
         const ang = -planetRotationAngle + 0.35;
-        const off = computeOrbitOffset(prime.radius, 1.14, ang, 1.6);
+        const depthFactor = 0.94 + Math.sin(timeElapsed * 0.6) * 0.03;
+        const off = computeOrbitOffset(prime.radius, depthFactor, ang, 1.2);
         unit.heading = normalizeVec3({ x: Math.cos(ang), y: 0, z: Math.sin(ang) });
         unit.position = { x: prime.position.x + off.x, y: prime.position.y + off.y, z: prime.position.z + off.z };
         unit.operationProgress = clamp01((timeElapsed - 126.0) / 30);
@@ -1000,7 +1028,8 @@ export function stepCampaignState(
         unit.targetBodyId = 'fallenstar_prime';
         // Positioned near Gorevault base beneath Ringthroat
         const ang = -planetRotationAngle - 0.14;
-        const off = computeOrbitOffset(prime.radius, 1.04, ang, -0.4);
+        const depthFactor = 0.92 + Math.sin(timeElapsed * 0.5 + 0.4) * 0.03;
+        const off = computeOrbitOffset(prime.radius, depthFactor, ang, -0.4);
         unit.heading = normalizeVec3({ x: Math.cos(ang), y: 0, z: Math.sin(ang) });
         unit.position = { x: prime.position.x + off.x, y: prime.position.y + off.y, z: prime.position.z + off.z };
 
