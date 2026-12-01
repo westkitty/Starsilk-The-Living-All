@@ -8,6 +8,11 @@ import { WorldbuilderController } from './worldbuilder/worldbuilderController';
 import { ThresholdOverlay } from './cartographer/thresholdOverlay';
 import { saveResumableSession } from './cartographer/thresholdState';
 import { InterfaceController } from './cartographer/interfaceController';
+import {
+  DiscoveryLedger,
+  ObservatoryMilestoneTracker,
+} from './cartographer/observatoryIntercepts';
+import { ObservatoryOverlay } from './cartographer/observatoryOverlay';
 
 const appEl = document.getElementById('app');
 if (!appEl) {
@@ -15,6 +20,9 @@ if (!appEl) {
 }
 
 const interfaceController = new InterfaceController();
+const discoveryLedger = new DiscoveryLedger();
+const milestoneTracker = new ObservatoryMilestoneTracker();
+const observatory = new ObservatoryOverlay(appEl, discoveryLedger);
 
 const canvasHost = document.createElement('main');
 canvasHost.id = 'canvas-host';
@@ -40,12 +48,14 @@ const scene = new OrbitalScene(canvasHost, {
       cameraMode = 'inspect_arc';
       scene.setCameraMode('inspect_arc');
     }
+    observatory.openIntercept('segment', 'blood_ring_arc');
   },
   onSelectPacket: (pktId) => {
     selectedPacketId = pktId;
     scene.setFollowedPacketId(pktId);
     cameraMode = 'follow_packet';
     scene.setCameraMode('follow_packet');
+    observatory.openIntercept('packet', 'material_packet');
   },
   onSelectDrakken: (strainId) => {
     if (strainId === '029_ringthroat') {
@@ -55,6 +65,7 @@ const scene = new OrbitalScene(canvasHost, {
       cameraMode = 'track_drakken';
       scene.setTrackedTarget({ kind: 'drakken', id: strainId });
     }
+    observatory.openIntercept('drakken', strainId);
   },
   onSelectBody: (bodyId) => {
     if (bodyId === 'fallenstar_prime') {
@@ -64,14 +75,18 @@ const scene = new OrbitalScene(canvasHost, {
       cameraMode = 'track_drakken';
       scene.setTrackedTarget({ kind: 'body', id: bodyId });
     }
+    observatory.openIntercept('body', bodyId);
   },
   onSelectSpacecraft: (unitId) => {
     cameraMode = 'track_drakken';
     scene.setTrackedTarget({ kind: 'spacecraft', id: unitId });
+    const unit = engine.campaign.fleet.find((f) => f.id === unitId);
+    observatory.openIntercept('spacecraft', unit?.assetId || unitId);
   },
   onClearSelection: () => {
     selectedPacketId = null;
     cameraMode = 'system';
+    observatory.closeDossier();
   },
 });
 
@@ -89,6 +104,8 @@ const hud = new HudController(hudHost, {
   },
   onReset: () => {
     engine.reset(engine.scenario, 303);
+    milestoneTracker.reset();
+    observatory.hideWhisper();
     selectedPacketId = null;
     scene.setFollowedPacketId(null);
   },
@@ -97,6 +114,8 @@ const hud = new HudController(hudHost, {
   },
   onChangeScenario: (scenario: ScenarioId) => {
     engine.reset(scenario, 303);
+    milestoneTracker.reset();
+    observatory.hideWhisper();
     selectedPacketId = null;
     scene.setFollowedPacketId(null);
   },
@@ -216,6 +235,8 @@ const worldbuilder = new WorldbuilderController(
       simTimeElapsed: engine.timeElapsed,
     });
     isPlaying = false;
+    observatory.closeDossier();
+    observatory.hideWhisper();
     interfaceController.enterMenu();
     threshold.open();
   },
@@ -313,6 +334,10 @@ function animate(now: number): void {
   if (worldbuilder.isRunningCanon()) {
     if (isPlaying) {
       engine.step(realDt * simSpeed);
+      const milestone = milestoneTracker.evaluate(engine);
+      if (milestone) {
+        observatory.showMilestoneWhisper(milestone);
+      }
     }
     scene.update(engine, realDt);
 
@@ -341,6 +366,9 @@ requestAnimationFrame(animate);
     scene.setCameraMode(mode);
   },
   isFreeExplore: () => scene.isFreeExplore(),
+  inspectIntercept: (kind: 'body' | 'drakken' | 'spacecraft' | 'segment' | 'packet', id: string) =>
+    observatory.openIntercept(kind, id),
+  getObservatoryStats: () => discoveryLedger.getStats(),
   step: (dt: number) => engine.step(dt),
   getState: () => ({
     timeElapsed: engine.timeElapsed,

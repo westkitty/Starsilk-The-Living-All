@@ -2,6 +2,10 @@ import type { StarSystemStore } from '../worldbuilder/starSystemStore';
 import type { CartographerFieldbookStore } from './fieldbook';
 import { escapeHtml } from './sanitize';
 import {
+  DiscoveryLedger,
+  TOTAL_KNOWN_INTERCEPTS,
+} from './observatoryIntercepts';
+import {
   loadResumableSession,
   loadThresholdPreferences,
   saveThresholdPreferences,
@@ -37,6 +41,7 @@ export class ThresholdOverlay {
   private backgroundReady = false;
   private backgroundFailed = false;
   private lastFocusedBeforeOpen: HTMLElement | null = null;
+  private discoveryLedger = new DiscoveryLedger();
 
   constructor(
     hostEl: HTMLElement,
@@ -130,13 +135,15 @@ export class ThresholdOverlay {
       return true;
     });
 
+    const discStats = this.discoveryLedger.getStats();
     this.rootEl.innerHTML = `
       <div class="th-backdrop-scrim" aria-hidden="true"></div>
+      <div class="th-reticle-ring" aria-hidden="true"></div>
       <div class="th-shell">
         <header class="th-header">
-          <div class="th-overline">STARSILK</div>
+          <div class="th-overline">OBSERVATORY LINK 04-F · STARSILK</div>
           <h1 class="th-title">THE LIVING ALL</h1>
-          <div class="th-subtitle">CARTOGRAPHER EDITION</div>
+          <div class="th-subtitle">CARTOGRAPHER EDITION · ${discStats.discoveredCount}/${TOTAL_KNOWN_INTERCEPTS} INTERCEPTS</div>
           <p class="th-tagline">Astronomical cartography, historical investigation &amp; worldbuilding</p>
           <div id="th-bg-status" class="th-bg-status">${escapeHtml(bgStatusText)}</div>
         </header>

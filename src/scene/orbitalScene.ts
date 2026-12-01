@@ -900,6 +900,12 @@ export class OrbitalScene {
       return;
     }
 
+    const primeHits = this.raycaster.intersectObject(this.planetMesh, false);
+    if (primeHits.length > 0 && this.callbacks.onSelectBody) {
+      this.callbacks.onSelectBody('fallenstar_prime');
+      return;
+    }
+
     // Clicked away from any object: release tracking/selection back to free explore
     this.releaseFocus();
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {

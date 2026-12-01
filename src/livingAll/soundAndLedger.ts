@@ -136,6 +136,43 @@ export class StarsilkAudioSynth {
     osc.stop(now + 0.36);
   }
 
+  public setAcousticPhase(phase: 'stillness' | 'arrival' | 'siphon' | 'extrusion' | 'sealed'): void {
+    if (!this.enabled || !this.ctx || !this.droneOsc || !this.droneGain) return;
+    const now = this.ctx.currentTime;
+    const freqMap = {
+      stillness: 55,
+      arrival: 49,
+      siphon: 41.2,
+      extrusion: 36.7,
+      sealed: 32.7,
+    } as const;
+    const gainMap = {
+      stillness: 0.03,
+      arrival: 0.036,
+      siphon: 0.044,
+      extrusion: 0.055,
+      sealed: 0.04,
+    } as const;
+    this.droneOsc.frequency.exponentialRampToValueAtTime(freqMap[phase], now + 2.2);
+    this.droneGain.gain.linearRampToValueAtTime(gainMap[phase], now + 1.5);
+  }
+
+  public playDecryptPulse(layer: 1 | 2 | 3): void {
+    if (!this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    const base = layer === 1 ? 392 : layer === 2 ? 311.13 : 220;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.96, now + 0.28);
+    gain.gain.setValueAtTime(0.035, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.34);
+  }
+
   private stopDrone(): void {
     try {
       this.droneOsc?.stop();
