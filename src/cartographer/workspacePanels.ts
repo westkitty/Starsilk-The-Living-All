@@ -62,7 +62,7 @@ export function renderCartographerSectionHtml(
       </div>
       <label>Spatial Lens (S01)
         <select id="cg-lens-sel" class="wb-in">
-          ${lenses.map((l) => `<option value="${l.id}" ${l.id === state.activeLens ? 'selected' : ''}>${l.label} — ${l.description.slice(0, 34)}</option>`).join('')}
+          ${lenses.map((l) => `<option value="${l.id}" ${l.id === state.activeLens ? 'selected' : ''}>${l.label}</option>`).join('')}
         </select>
       </label>
       <label>Representation (R05)

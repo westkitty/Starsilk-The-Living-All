@@ -772,6 +772,35 @@ input[type='range'] {
 .wb-bar-select {
   max-width: 210px;
   padding: 2px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#wb-overlay-root label.wb-b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.fallenstar-hud-open #wb-map-bar,
+body.fallenstar-hud-open #wb-command-dock,
+body.fallenstar-hud-open #wb-map-popover,
+body.fallenstar-hud-open #wb-context-menu {
+  display: none !important;
+}
+
+@media (min-width: 641px) {
+  body.wb-studio-open .hud-restore-btn {
+    display: none !important;
+  }
+  body.wb-studio-open #wb-command-dock:not(.left-handed) {
+    left: calc((100vw - 384px) / 2);
+    max-width: calc(100vw - 404px);
+  }
+  body.wb-studio-open #wb-emergency-map {
+    right: 384px;
+  }
 }
 
 #wb-map-popover {
@@ -828,7 +857,7 @@ input[type='range'] {
 
 #wb-map-toast {
   position: fixed;
-  top: 16px;
+  top: 66px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 50;
@@ -920,7 +949,7 @@ input[type='range'] {
 #wb-context-menu {
   display: none;
   position: fixed;
-  bottom: 74px;
+  bottom: 136px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 47;
@@ -988,7 +1017,7 @@ input[type='range'] {
 #wb-emergency-map {
   display: none;
   position: fixed;
-  inset: 60px 18px 80px 18px;
+  inset: 64px 18px 136px 18px;
   z-index: 46;
   pointer-events: auto;
   flex-direction: column;

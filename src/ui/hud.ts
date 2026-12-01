@@ -616,11 +616,13 @@ export class HudController {
   public toggleHud(): void {
     this.isHudHidden = !this.isHudHidden;
     this.hudLayer.classList.toggle('hud-hidden', this.isHudHidden);
+    document.body.classList.toggle('fallenstar-hud-open', !this.isHudHidden);
   }
 
   public setHudVisible(visible: boolean): void {
     this.isHudHidden = !visible;
     this.hudLayer.classList.toggle('hud-hidden', this.isHudHidden);
+    document.body.classList.toggle('fallenstar-hud-open', !this.isHudHidden);
   }
 
   public update(

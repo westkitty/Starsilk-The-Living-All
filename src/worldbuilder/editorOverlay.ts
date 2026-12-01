@@ -282,6 +282,7 @@ export class WorldbuilderEditorOverlay {
   public setEditOpen(open: boolean): void {
     this.isEditOpen = open;
     this.editPanelEl.style.display = open ? 'flex' : 'none';
+    document.body.classList.toggle('wb-studio-open', open);
     const wb = this.getWbScene();
     wb?.setEditMode(open);
     if (open) {

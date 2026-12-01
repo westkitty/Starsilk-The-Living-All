@@ -24,7 +24,6 @@ export interface CartographerCommand {
 const FAVORITES_STORAGE_KEY = 'starsilk_cartographer_favorite_cmds_v1';
 
 const DEFAULT_FAVORITES = [
-  'toggle_studio',
   'ws_survey',
   'ws_construct',
   'ws_inspect',
