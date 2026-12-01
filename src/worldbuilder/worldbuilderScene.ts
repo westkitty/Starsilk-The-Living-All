@@ -24,6 +24,8 @@ import { createBlackHoleRig, type BlackHoleRig } from '../livingAll/starKnifeSys
 import { applyRenderProfile, type LivingAllRenderProfileId } from '../livingAll/renderProfiles';
 import { decodeBase64GlbToBlobUrl } from '../livingAll/assetPersistence';
 import type { LivingAllExtendedSystem, ZipGateConfig } from '../livingAll/locationTypes';
+import { LocationLoadCoordinator, type LocationLoadToken } from '../cartographer/locationTransaction';
+import { evaluateEllipticalOrbitPoint, sampleOrbitTrajectory } from '../cartographer/orbitalTruth';
 
 interface BodyRuntime {
   cfg: CelestialBodyConfig;
@@ -84,6 +86,7 @@ export class WorldbuilderScene {
   private editMode = false;
   private selectedId: string | null = null;
   private renderProfile: LivingAllRenderProfileId = 'astronomical_realism';
+  private readonly loadCoordinator = new LocationLoadCoordinator();
 
   private onTransformCommitted?: (id: string, pos: [number, number, number], rotDeg: [number, number, number], scale: number) => void;
   private onStarLongPress?: (starId: string) => void;
@@ -355,6 +358,7 @@ export class WorldbuilderScene {
   }
 
   public async loadSystem(sys: StarSystemDefinition): Promise<void> {
+    const token = this.loadCoordinator.beginLoad(sys.id);
     this.clearSystem();
     const extSys = sys as LivingAllExtendedSystem;
     this.system = extSys;
@@ -390,11 +394,7 @@ export class WorldbuilderScene {
 
     for (const b of sys.bodies) {
       const rig = createPlanetVisual(b);
-      const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 64; i++) {
-        const a = (i / 64) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * b.orbit.semiMajorAxis, 0, Math.sin(a) * b.orbit.semiMajorAxis));
-      }
+      const pts = sampleOrbitTrajectory(b.orbit, 96).map(([x, y, z]) => new THREE.Vector3(x, y, z));
       const orbitLine = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(pts),
         new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.3 }),
@@ -412,18 +412,24 @@ export class WorldbuilderScene {
     }
 
     for (const e of sys.entities) {
-      await this.spawnEntity(e);
+      if (!this.loadCoordinator.isCurrent(token)) return;
+      await this.spawnEntity(e, token);
     }
 
+    if (!this.loadCoordinator.isCurrent(token)) return;
     this.updateOrbitsAndAttachments(0);
     if (sys.bookmarks[0]) {
       this.cameraDirector.applyBookmark(sys.bookmarks[0], this.camera, this.controls.target);
     }
   }
 
-  public async spawnEntity(e: SceneEntityConfig): Promise<void> {
+  public async spawnEntity(e: SceneEntityConfig, token?: LocationLoadToken): Promise<void> {
     const extUrl = e.externalGlbName ? this.externalUrls.get(e.externalGlbName) : undefined;
     const visual = await loadWorldbuilderEntity(e, extUrl);
+    if (token && !this.loadCoordinator.isCurrent(token)) {
+      visual.dispose();
+      return;
+    }
     visual.group.scale.setScalar(e.scale);
     visual.group.visible = e.visible;
     const effect = new WorldbuilderCausalEffect(e.effectColor || '#38bdf8');
@@ -768,14 +774,8 @@ export class WorldbuilderScene {
       this.bodies.forEach((b) => {
         if (b.cfg.kind !== kind) return;
         if (!this.resolveWorldPosition(b.cfg.orbit.parentId, parentPos)) parentPos.set(0, 0, 0);
-        const angle = b.cfg.orbit.phaseRad + this.simTime * b.cfg.orbit.orbitalSpeed;
-        const r = b.cfg.orbit.semiMajorAxis;
-        const inc = THREE.MathUtils.degToRad(b.cfg.orbit.inclinationDeg);
-        b.rig.group.position.set(
-          parentPos.x + Math.cos(angle) * r,
-          parentPos.y + Math.sin(angle) * r * Math.sin(inc),
-          parentPos.z + Math.sin(angle) * r * Math.cos(inc),
-        );
+        const pt = evaluateEllipticalOrbitPoint(b.cfg.orbit, this.simTime);
+        b.rig.group.position.set(parentPos.x + pt.x, parentPos.y + pt.y, parentPos.z + pt.z);
         b.orbitLine.position.copy(parentPos);
       });
     }

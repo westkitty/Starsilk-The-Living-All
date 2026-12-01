@@ -985,6 +985,31 @@ input[type='range'] {
   -webkit-backdrop-filter: blur(14px);
 }
 
+#wb-emergency-map {
+  display: none;
+  position: fixed;
+  inset: 60px 18px 80px 18px;
+  z-index: 46;
+  pointer-events: auto;
+  flex-direction: column;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(6, 9, 16, 0.96);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+}
+
+.cg-emg-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
 @media (max-width: 640px) {
   #wb-map-bar {
     top: 8px;

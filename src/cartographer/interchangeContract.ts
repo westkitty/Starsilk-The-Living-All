@@ -4,6 +4,12 @@ import { buildSpatialHierarchy, type CanonStatus, type SpatialContextNode } from
 import type { ExplicitRouteRecord } from '../livingAll/sectorAtlas';
 import type { FieldbookEntry } from './fieldbook';
 import type { StarsilkProduction } from '../livingAll/productionDirector';
+import {
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_ENTITIES,
+  containsScriptLikePayload,
+  sanitizeTextField,
+} from './sanitize';
 
 export interface SpatialInterchangePackage {
   schema: 'starsilk-spatial-interchange/1';
@@ -52,6 +58,16 @@ export function validateAndImportSpatialInterchange(raw: unknown): {
   if (!raw || typeof raw !== 'object') {
     return { ok: false, errors: ['Interchange payload must be an object.'] };
   }
+  const serialized = JSON.stringify(raw);
+  if (serialized.length > MAX_IMPORT_BYTES) {
+    return {
+      ok: false,
+      errors: [`Interchange payload exceeds max size (${MAX_IMPORT_BYTES} bytes).`],
+    };
+  }
+  if (containsScriptLikePayload(serialized)) {
+    return { ok: false, errors: ['Interchange payload rejected: unsafe script-like content.'] };
+  }
   const obj = raw as Partial<SpatialInterchangePackage>;
   if (obj.schema !== 'starsilk-spatial-interchange/1') {
     return { ok: false, errors: [`Unsupported interchange schema: ${String(obj.schema)}`] };
@@ -60,8 +76,15 @@ export function validateAndImportSpatialInterchange(raw: unknown): {
   if (!sysRes.valid) {
     return { ok: false, errors: sysRes.errors };
   }
+  if ((obj.system?.entities?.length ?? 0) > MAX_IMPORT_ENTITIES) {
+    return {
+      ok: false,
+      errors: [`Interchange system exceeds max entity count (${MAX_IMPORT_ENTITIES}).`],
+    };
+  }
   // Imported interchange systems always enter as non-canon working records
-  const cloned: SpatialInterchangePackage = JSON.parse(JSON.stringify(obj));
+  const cloned: SpatialInterchangePackage = JSON.parse(serialized);
+  cloned.system.name = sanitizeTextField(cloned.system.name, 120) || 'Imported System';
   cloned.system.isCanon = false;
   cloned.canonStatus = 'working';
   return { ok: true, pkg: cloned, errors: [] };

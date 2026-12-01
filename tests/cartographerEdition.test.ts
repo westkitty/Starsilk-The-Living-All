@@ -23,6 +23,7 @@ import { DeclarativeExtensionRegistry } from '../src/cartographer/extensionPacka
 import { listSpatialLenses } from '../src/cartographer/spatialLenses';
 import { exportSpatialInterchange, validateAndImportSpatialInterchange } from '../src/cartographer/interchangeContract';
 import { AdaptiveRenderGovernor } from '../src/cartographer/renderGovernor';
+import { escapeHtml } from '../src/cartographer/sanitize';
 import { StarSystemStore } from '../src/worldbuilder/starSystemStore';
 import { validateExplicitRoute } from '../src/livingAll/sectorAtlas';
 
@@ -165,5 +166,37 @@ describe('Starsilk: The Living All — Cartographer Edition', () => {
     gov.recordFrameMs(16.6);
     expect(gov.getEffectivePixelRatio(2)).toBe(1);
     expect(gov.getTelemetry().estimatedFps).toBeGreaterThan(30);
+  });
+
+  it('Section 15 Security: escapes HTML and rejects unsafe or oversized untrusted imports', () => {
+    expect(escapeHtml('<script>alert(1)</script>')).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
+
+    const ext = new DeclarativeExtensionRegistry();
+    expect(
+      ext.registerPackage({
+        schema: 'starsilk-extension/1',
+        id: 'bad_ext',
+        name: '<script>evil()</script>',
+        version: '1.0.0',
+        entityCategories: [],
+      }).ok,
+    ).toBe(false);
+
+    const tooMany = Array.from({ length: 501 }, (_, i) => ({
+      id: `c_${i}`,
+      label: `Cat ${i}`,
+      defaultScale: 1,
+      baseKind: 'platform',
+      accentHex: '#38bdf8',
+    }));
+    expect(
+      ext.registerPackage({
+        schema: 'starsilk-extension/1',
+        id: 'oversized_ext',
+        name: 'Too Many',
+        version: '1.0.0',
+        entityCategories: tooMany,
+      }).ok,
+    ).toBe(false);
   });
 });

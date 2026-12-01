@@ -1,5 +1,8 @@
 export interface EditorCommand {
   label: string;
+  mapId?: string;
+  revision?: string;
+  targetEntityId?: string;
   execute(): void;
   undo(): void;
 }
@@ -49,5 +52,51 @@ export class UndoRedoStack {
   public clear(): void {
     this.undoStack = [];
     this.redoStack = [];
+  }
+}
+
+/**
+ * C02 — Map-Scoped Editing History: isolates undo/redo stacks per mapId
+ * and rejects commands targeting protected canonical systems.
+ */
+export class MapScopedUndoManager {
+  private stacks = new Map<string, UndoRedoStack>();
+
+  public getStack(mapId: string): UndoRedoStack {
+    let stack = this.stacks.get(mapId);
+    if (!stack) {
+      stack = new UndoRedoStack();
+      this.stacks.set(mapId, stack);
+    }
+    return stack;
+  }
+
+  public pushAndExecute(
+    mapId: string,
+    isCanon: boolean,
+    cmd: EditorCommand,
+  ): { ok: boolean; reason?: string } {
+    if (isCanon) {
+      return { ok: false, reason: 'Canonical map cannot be mutated via command history.' };
+    }
+    if (cmd.mapId && cmd.mapId !== mapId) {
+      return { ok: false, reason: `Stale command for map ${cmd.mapId} rejected on ${mapId}.` };
+    }
+    this.getStack(mapId).pushAndExecute({ ...cmd, mapId });
+    return { ok: true };
+  }
+
+  public undo(mapId: string, isCanon = false): EditorCommand | null {
+    if (isCanon) return null;
+    return this.getStack(mapId).undo();
+  }
+
+  public redo(mapId: string, isCanon = false): EditorCommand | null {
+    if (isCanon) return null;
+    return this.getStack(mapId).redo();
+  }
+
+  public clearMap(mapId: string): void {
+    this.stacks.delete(mapId);
   }
 }

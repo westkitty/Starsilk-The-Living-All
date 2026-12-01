@@ -3,63 +3,81 @@
 
 **Baseline Commit**: `f3d41328b007be2bba520d50cb830542ae907ebb` (`main`)
 **Render Profiles Reconciled**: 13 profiles in `src/livingAll/renderProfiles.ts` (reconciling obsolete 5-profile doc note).
+**Overall Readiness Verdict**: `IMPLEMENTED — PHYSICAL DEVICE VALIDATION PENDING`
 
 ---
 
 ## 1. Signature Systems (S01–S04)
 
-| ID | System | Status | Owning Modules | Evidence |
-|---|---|---|---|---|
-| S01 | The Spatial Lens (6 initial lenses) | PASS | `src/cartographer/spatialLenses.ts`, `src/worldbuilder/editorOverlay.ts` | `tests/cartographerEdition.test.ts` + Browser QA |
-| S02 | The Infinite Survey | PASS | `src/cartographer/spatialCore.ts`, `src/cartographer/navigationHistory.ts` | `tests/cartographerEdition.test.ts` + Browser QA |
-| S03 | The Cartographer's Fieldbook | PASS | `src/cartographer/fieldbook.ts`, `src/worldbuilder/editorOverlay.ts` | `tests/cartographerEdition.test.ts` + Browser QA |
-| S04 | The Living Map Fork | PASS | `src/cartographer/branchManager.ts`, `src/worldbuilder/starSystemStore.ts` | `tests/cartographerEdition.test.ts` |
+| ID | System | Status | Automated | Emulated | Physical Device | Owning Modules |
+|---|---|---|---|---|---|---|
+| S01 | The Spatial Lens (6 lenses) | PASS | PASS (`cartographerEdition.test.ts`) | PASS (Desktop + Mobile QA) | NOT RUN | `src/cartographer/spatialLenses.ts`, `src/worldbuilder/editorOverlay.ts` |
+| S02 | The Infinite Survey | PASS | PASS (`cartographerEdition.test.ts`) | PASS (Survey nav) | NOT RUN | `src/cartographer/spatialCore.ts`, `src/cartographer/navigationHistory.ts` |
+| S03 | The Cartographer's Fieldbook | PASS | PASS (`cartographerEdition.test.ts`) | PASS (Survey save/restore) | NOT RUN | `src/cartographer/fieldbook.ts`, `src/worldbuilder/editorOverlay.ts` |
+| S04 | The Living Map Fork | PASS | PASS (`cartographerEdition.test.ts`) | PASS (Context menu fork) | NOT RUN | `src/cartographer/branchManager.ts`, `src/worldbuilder/starSystemStore.ts` |
 
 ---
 
 ## 2. Requirements R01–R35 Traceability
 
-| ID | Requirement | Status | Owning Module(s) |
-|---|---|---|---|
-| R01 | Recursive spatial hierarchy | PASS | `src/cartographer/spatialCore.ts` |
-| R02 | Universal entity registry | PASS | `src/worldbuilder/types.ts`, `src/cartographer/spatialCore.ts` |
-| R03 | Independent cartographic layers | PASS | `src/cartographer/cartographicLayers.ts` |
-| R04 | Semantic zoom | PASS | `src/cartographer/spatialCore.ts` (`computeSemanticZoomTier`) |
-| R05 | Multiple map representations | PASS | `src/cartographer/cartographicLayers.ts` (`getRepresentationSupport`) |
-| R06 | Four-dimensional historical atlas | PASS | `src/cartographer/historicalAtlas.ts` |
-| R07 | Historical comparison | PASS | `src/cartographer/historicalAtlas.ts` (`compareHistoricalStates`) |
-| R08 | Dynamic territorial volumes | PASS | `src/cartographer/historicalAtlas.ts` (`isTerritoryVisibleAtYear`) |
-| R09 | Cartographic uncertainty | PASS | `src/cartographer/spatialCore.ts` (`EvidenceStatus`) |
-| R10 | Spatial event engine | PASS | `src/worldbuilder/scenarioDirector.ts`, `src/cartographer/spatialSearch.ts` |
-| R11 | Universal spatial editing | PASS | `src/worldbuilder/commandStack.ts`, `src/cartographer/measurementAndStylus.ts` |
-| R12 | Composable location templates | PASS | `src/worldbuilder/starSystemTemplates.ts`, `src/livingAll/locationTemplates.ts` |
-| R13 | Procedural environment generation | PASS | `src/cartographer/measurementAndStylus.ts` (`regenerateUnlockedSystemComponents`) |
-| R14 | Universal asset browser | PASS | `src/draxis/draxisRegistry.ts`, `src/worldbuilder/entityFactory.ts` |
-| R15 | Declarative extension packages | PASS | `src/cartographer/extensionPackages.ts` |
-| R16 | Interstellar route mapping | PASS | `src/livingAll/sectorAtlas.ts` (explicit routes only) |
-| R17 | Spatial measurement toolkit | PASS | `src/cartographer/measurementAndStylus.ts` |
-| R18 | Context-sensitive inspection | PASS | `src/worldbuilder/editorOverlay.ts`, `src/cartographer/workspacePanels.ts` |
-| R19 | Follow, track and observe | PASS | `src/worldbuilder/cameraDirector.ts` |
-| R20 | Universal spatial search | PASS | `src/cartographer/spatialSearch.ts` |
-| R21 | Spatial production studio | PASS | `src/livingAll/productionDirector.ts`, `src/worldbuilder/editorOverlay.ts` |
-| R22 | Interchangeable presentation profiles | PASS | `src/livingAll/renderProfiles.ts` |
-| R23 | Canon-linked knowledge graph | PASS | `src/cartographer/historicalAtlas.ts` (`buildKnowledgeGraphEdges`) |
-| R24 | Branchable map workspaces | PASS | `src/cartographer/branchManager.ts` |
-| R25 | Shared spatial platform | PASS | `src/cartographer/interchangeContract.ts`, `docs/SPATIAL_INTERCHANGE_CONTRACT.md` |
-| R26 | Universal touch interaction engine | PARTIAL | `src/cartographer/touchEngine.ts` (unit-verified; physical hardware UNVERIFIED) |
-| R27 | Adaptive floating command dock | PASS | `src/cartographer/commandRegistry.ts`, `src/worldbuilder/editorOverlay.ts` |
-| R28 | Contextual action menus | PASS | `src/worldbuilder/editorOverlay.ts` (`openContextMenu`) |
-| R29 | Finger-friendly precision editing | PARTIAL | `src/worldbuilder/editorOverlay.ts` (`setPrecisionCrosshair`), `src/style.css` |
-| R30 | Responsive workspaces | PARTIAL | `src/cartographer/workspacePanels.ts`, `src/style.css` (synthetic viewports verified; real tablets UNVERIFIED) |
-| R31 | Stylus-native cartography | PARTIAL | `src/cartographer/measurementAndStylus.ts`, `src/cartographer/touchEngine.ts` (real S Pen UNVERIFIED) |
-| R32 | Spatial orientation & nav history | PASS | `src/cartographer/navigationHistory.ts` |
-| R33 | Adaptive rendering governor | PARTIAL | `src/cartographer/renderGovernor.ts` (unit-verified; 20-min mobile thermal run UNVERIFIED) |
-| R34 | Offline expedition workspaces | PARTIAL | `src/worldbuilder/starSystemStore.ts`, `src/livingAll/indexedDbVault.ts` (service-worker offline reload UNVERIFIED) |
-| R35 | Multi-viewport tablet workstation | PASS | `src/cartographer/workspacePanels.ts`, `src/worldbuilder/editorOverlay.ts` |
+| ID | Requirement | Status | Automated | Emulated | Physical Device | Owning Module(s) |
+|---|---|---|---|---|---|---|
+| R01 | Recursive spatial hierarchy | PASS | PASS | PASS | NOT RUN | `src/cartographer/spatialCore.ts` |
+| R02 | Universal entity registry | PASS | PASS | PASS | NOT RUN | `src/worldbuilder/types.ts`, `src/cartographer/spatialCore.ts` |
+| R03 | Independent cartographic layers | PASS | PASS | PASS | NOT RUN | `src/cartographer/cartographicLayers.ts` |
+| R04 | Semantic zoom | PASS | PASS | PASS | NOT RUN | `src/cartographer/spatialCore.ts` |
+| R05 | Multiple map representations | PASS | PASS | PASS | NOT RUN | `src/cartographer/cartographicLayers.ts` |
+| R06 | Four-dimensional historical atlas | PASS | PASS | PASS | NOT RUN | `src/cartographer/historicalAtlas.ts` |
+| R07 | Historical comparison | PASS | PASS | PASS | NOT RUN | `src/cartographer/historicalAtlas.ts` |
+| R08 | Dynamic territorial volumes | PASS | PASS | PASS | NOT RUN | `src/cartographer/historicalAtlas.ts` |
+| R09 | Cartographic uncertainty | PASS | PASS | PASS | NOT RUN | `src/cartographer/spatialCore.ts` |
+| R10 | Spatial event engine | PASS | PASS | PASS | NOT RUN | `src/worldbuilder/scenarioDirector.ts`, `src/cartographer/spatialSearch.ts` |
+| R11 | Universal spatial editing | PASS | PASS | PASS | NOT RUN | `src/worldbuilder/commandStack.ts`, `src/cartographer/measurementAndStylus.ts` |
+| R12 | Composable location templates | PASS | PASS | PASS | NOT RUN | `src/worldbuilder/starSystemTemplates.ts`, `src/livingAll/locationTemplates.ts` |
+| R13 | Procedural environment generation | PASS | PASS | PASS | NOT RUN | `src/cartographer/measurementAndStylus.ts` |
+| R14 | Universal asset browser | PASS | PASS | PASS | NOT RUN | `src/draxis/draxisRegistry.ts`, `src/worldbuilder/entityFactory.ts` |
+| R15 | Declarative extension packages | PASS | PASS | PASS | NOT RUN | `src/cartographer/extensionPackages.ts` |
+| R16 | Interstellar route mapping | PASS | PASS | PASS | NOT RUN | `src/livingAll/sectorAtlas.ts` |
+| R17 | Spatial measurement toolkit | PASS | PASS | PASS | NOT RUN | `src/cartographer/measurementAndStylus.ts` |
+| R18 | Context-sensitive inspection | PASS | PASS | PASS | NOT RUN | `src/worldbuilder/editorOverlay.ts`, `src/cartographer/workspacePanels.ts` |
+| R19 | Follow, track and observe | PASS | PASS | PASS | NOT RUN | `src/worldbuilder/cameraDirector.ts` |
+| R20 | Universal spatial search | PASS | PASS | PASS | NOT RUN | `src/cartographer/spatialSearch.ts` |
+| R21 | Spatial production studio | PASS | PASS | PASS | NOT RUN | `src/livingAll/productionDirector.ts`, `src/worldbuilder/editorOverlay.ts` |
+| R22 | Interchangeable presentation profiles | PASS | PASS | PASS | NOT RUN | `src/livingAll/renderProfiles.ts` |
+| R23 | Canon-linked knowledge graph | PASS | PASS | PASS | NOT RUN | `src/cartographer/historicalAtlas.ts` |
+| R24 | Branchable map workspaces | PASS | PASS | PASS | NOT RUN | `src/cartographer/branchManager.ts` |
+| R25 | Shared spatial platform | PASS | PASS | PASS | NOT RUN | `src/cartographer/interchangeContract.ts` |
+| R26 | Universal touch interaction engine | PARTIAL | PASS | PASS | NOT RUN | `src/cartographer/touchEngine.ts` |
+| R27 | Adaptive floating command dock | PASS | PASS | PASS | NOT RUN | `src/cartographer/commandRegistry.ts`, `src/worldbuilder/editorOverlay.ts` |
+| R28 | Contextual action menus | PASS | PASS | PASS | NOT RUN | `src/worldbuilder/editorOverlay.ts` |
+| R29 | Finger-friendly precision editing | PARTIAL | PASS | PASS | NOT RUN | `src/worldbuilder/editorOverlay.ts`, `src/style.css` |
+| R30 | Responsive workspaces | PARTIAL | PASS | PASS (390×844 & 1280×800) | NOT RUN | `src/cartographer/workspacePanels.ts`, `src/style.css` |
+| R31 | Stylus-native cartography | PARTIAL | PASS | PARTIAL | NOT RUN | `src/cartographer/measurementAndStylus.ts`, `src/cartographer/touchEngine.ts` |
+| R32 | Spatial orientation & nav history | PASS | PASS | PASS | NOT RUN | `src/cartographer/navigationHistory.ts` |
+| R33 | Adaptive rendering governor | PARTIAL | PASS | PASS | NOT RUN | `src/cartographer/renderGovernor.ts` |
+| R34 | Offline expedition workspaces | PARTIAL | PASS | PARTIAL | NOT RUN | `src/worldbuilder/starSystemStore.ts`, `src/livingAll/indexedDbVault.ts` |
+| R35 | Multi-viewport tablet workstation | PASS | PASS | PASS | NOT RUN | `src/cartographer/workspacePanels.ts`, `src/worldbuilder/editorOverlay.ts` |
 
 ---
 
-## 3. Manual Physical-Device Checklist (M01–M18 — Currently `UNVERIFIED` on Physical Hardware)
+## 2B. Deep Architecture Uplift (`C01–C10`) Traceability
+
+| ID | Capability | Status | Automated | Emulated | Physical Device | Owning Module(s) |
+|---|---|---|---|---|---|---|
+| C01 | Transactional location switching | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `src/cartographer/locationTransaction.ts`, `src/worldbuilder/worldbuilderScene.ts`, `src/worldbuilder/worldbuilderController.ts` |
+| C02 | Map-scoped editing history | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `src/worldbuilder/commandStack.ts`, `src/worldbuilder/worldbuilderController.ts` |
+| C03 | Cartographic truth engine (Keplerian) | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `src/cartographer/orbitalTruth.ts`, `src/worldbuilder/worldbuilderScene.ts` |
+| C04 | Isolated simulation playback | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `src/cartographer/isolatedPlayback.ts` |
+| C05 | Safe map intake & quarantine | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `src/cartographer/mapIntake.ts`, `src/cartographer/sanitize.ts` |
+| C06 | Content-addressed asset vault | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `src/cartographer/contentAddressedVault.ts` |
+| C07 | Spatial dependency intelligence | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `src/cartographer/dependencyGraph.ts`, `src/cartographer/workspacePanels.ts` |
+| C08 | Emergency 2D cartographic mode | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS (`2D Map` toggle + restore) | NOT RUN | `src/cartographer/emergencyMap.ts`, `src/worldbuilder/editorOverlay.ts` |
+| C09 | Portable read-only atlas publications | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `src/cartographer/atlasPublication.ts`, `src/cartographer/workspacePanels.ts` |
+| C10 | Automated Cartographer journey testing | PASS | PASS (`deepArchitectureUplift.test.ts`) | PASS | NOT RUN | `tests/deepArchitectureUplift.test.ts` |
+
+---
+
+## 3. Manual Physical-Device Checklist (`M01–M18` — `NOT RUN` on Physical Hardware)
 
 Target hardware: Samsung Galaxy Tab S9 Ultra (S Pen), Samsung Galaxy Tab S6, Samsung Galaxy S21+, Desktop browser.
 

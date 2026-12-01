@@ -12,7 +12,9 @@ import { listSpatialLenses } from './spatialLenses';
 import { buildSpatialHierarchy } from './spatialCore';
 import { querySpatialRecords } from './spatialSearch';
 import { CANON_FALLENSTAR_ERAS, buildKnowledgeGraphEdges, compareHistoricalStates } from './historicalAtlas';
+import { previewEntityImpact } from './dependencyGraph';
 import { buildSectorGraph } from '../livingAll/sectorAtlas';
+import { escapeHtml } from './sanitize';
 
 export interface CartographerWorkspaceState {
   workspace: WorkspaceModeId;
@@ -91,14 +93,14 @@ export function renderCartographerSectionHtml(
 
       <div class="wb-sec">
         <div class="wb-h">Spatial Search (R20 — Offline)</div>
-        <input id="cg-search-in" class="wb-in" type="text" value="${state.searchQuery}" placeholder="Search stars, bodies, entities, events..." />
+        <input id="cg-search-in" class="wb-in" type="text" value="${escapeHtml(state.searchQuery)}" placeholder="Search stars, bodies, entities, events..." />
         ${
           searchResults.length > 0
             ? `<div style="max-height:80px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;">
-                ${searchResults.slice(0, 8).map((m) => `<button class="cg-search-hit wb-b" data-id="${m.id}" type="button" style="text-align:left;">[${m.category}] ${m.name} (${m.evidenceStatus})</button>`).join('')}
+                ${searchResults.slice(0, 8).map((m) => `<button class="cg-search-hit wb-b" data-id="${escapeHtml(m.id)}" type="button" style="text-align:left;">[${escapeHtml(m.category)}] ${escapeHtml(m.name)} (${escapeHtml(m.evidenceStatus)})</button>`).join('')}
                </div>`
             : state.searchQuery.trim()
-              ? `<div style="font-size:10px;color:#94a3b8;">No matching records in ${sys.name}.</div>`
+              ? `<div style="font-size:10px;color:#94a3b8;">No matching records in ${escapeHtml(sys.name)}.</div>`
               : ''
         }
       </div>
@@ -131,8 +133,8 @@ export function renderCartographerSectionHtml(
         <div class="wb-h">Cartographer's Fieldbook (S03 — ${entries.length})</div>
         <button id="cg-fb-save" class="wb-b" type="button">+ Save Survey Entry</button>
         ${entries.slice(0, 4).map((e) => `
-          <button class="cg-fb-load wb-b" data-fid="${e.id}" type="button" style="text-align:left;">
-            ${e.title} · Y${e.historicalYear} (${e.activeLens})
+          <button class="cg-fb-load wb-b" data-fid="${escapeHtml(e.id)}" type="button" style="text-align:left;">
+            ${escapeHtml(e.title)} · Y${e.historicalYear} (${escapeHtml(e.activeLens)})
           </button>
         `).join('')}
       </div>
@@ -158,7 +160,7 @@ export function renderCartographerSectionHtml(
       <div class="wb-sec">
         <div class="wb-h">Declarative Extensions (R15 — ${extCats.length} Custom Categories)</div>
         <label class="wb-b" style="cursor:pointer;text-align:center;">Import Extension JSON<input id="cg-ext-file" type="file" accept=".json" style="display:none;"/></label>
-        ${extCats.map((c) => `<button class="cg-ext-place wb-b" data-cid="${c.id}" type="button">+ Place ${c.label}</button>`).join('')}
+        ${extCats.map((c) => `<button class="cg-ext-place wb-b" data-cid="${escapeHtml(c.id)}" type="button">+ Place ${escapeHtml(c.label)}</button>`).join('')}
       </div>
     `
     );
@@ -197,9 +199,22 @@ export function renderCartographerSectionHtml(
       <div class="wb-sec">
         <div class="wb-h">Canon Knowledge Graph (R23 — ${edges.length} Links)</div>
         <div style="max-height:95px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;">
-          ${edges.slice(0, 8).map((e) => `<div style="font-size:10px;color:#cbd5e1;">${e.fromId} <em>${e.relation}</em> ${e.toId} [${e.evidenceStatus}]</div>`).join('')}
+          ${edges.slice(0, 8).map((e) => `<div style="font-size:10px;color:#cbd5e1;">${escapeHtml(e.fromId)} <em>${escapeHtml(e.relation)}</em> ${escapeHtml(e.toId)} [${escapeHtml(e.evidenceStatus)}]</div>`).join('')}
         </div>
       </div>
+      ${
+        selectedId
+          ? (() => {
+              const imp = previewEntityImpact(sys, selectedId, state.explicitRoutes, fieldbook.list(sys.id));
+              return `<div class="wb-sec">
+                <div class="wb-h">Dependency Impact Preview (C07)</div>
+                <div style="font-size:10px;color:#cbd5e1;">
+                  Direct: ${imp.directCount} · Indirect: ${imp.indirectCount} · Unknown External: ${imp.unknownExternalCount}
+                </div>
+              </div>`;
+            })()
+          : ''
+      }
     `
     );
   }
@@ -223,8 +238,9 @@ export function renderCartographerSectionHtml(
       </div>
     </div>
     <div class="wb-sec">
-      <div class="wb-h">Shared Spatial Interchange (R25)</div>
+      <div class="wb-h">Shared Spatial Interchange (R25) &amp; Atlas (C09)</div>
       <button id="cg-interchange-exp" class="wb-b" type="button">Export Interchange v1 (.json)</button>
+      <button id="cg-atlas-pub-exp" class="wb-b" type="button">Export Read-Only Atlas (.html)</button>
       <label class="wb-b" style="cursor:pointer;text-align:center;">Import Interchange v1<input id="cg-interchange-imp" type="file" accept=".json" style="display:none;"/></label>
     </div>
   `

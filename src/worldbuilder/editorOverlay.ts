@@ -35,6 +35,10 @@ import { SPATIAL_LENSES } from '../cartographer/spatialLenses';
 import { measureDistance, regenerateUnlockedSystemComponents, snapPositionToGrid } from '../cartographer/measurementAndStylus';
 import { createMapFork } from '../cartographer/branchManager';
 import { exportSpatialInterchange, validateAndImportSpatialInterchange } from '../cartographer/interchangeContract';
+import { renderEmergency2DMapHtml } from '../cartographer/emergencyMap';
+import { exportStandaloneAtlasHtml } from '../cartographer/atlasPublication';
+import { CANON_FALLENSTAR_ERAS } from '../cartographer/historicalAtlas';
+import { escapeHtml } from '../cartographer/sanitize';
 import {
   renderCartographerSectionHtml,
   renderSecondaryViewportHtml,
@@ -73,6 +77,7 @@ export class WorldbuilderEditorOverlay {
   private contextMenuEl: HTMLElement;
   private crosshairEl: HTMLElement;
   private secondaryViewportEl: HTMLElement;
+  private emergencyMapEl: HTMLElement;
 
   private isEditOpen = false;
   private isPaletteOpen = false;
@@ -81,6 +86,7 @@ export class WorldbuilderEditorOverlay {
   private isMapBarCollapsed = false;
   private isPureObservation = false;
   private isSecondaryOpen = false;
+  private isEmergency2DOpen = false;
   private activeMapPopover: 'none' | 'new' | 'saveas' = 'none';
   private toastTimer: number | null = null;
   private selectedId: string | null = null;
@@ -168,6 +174,9 @@ export class WorldbuilderEditorOverlay {
     this.secondaryViewportEl = document.createElement('div');
     this.secondaryViewportEl.id = 'wb-secondary-viewport';
 
+    this.emergencyMapEl = document.createElement('div');
+    this.emergencyMapEl.id = 'wb-emergency-map';
+
     this.cgState = {
       workspace: 'survey',
       activeLens: 'geographic',
@@ -195,6 +204,7 @@ export class WorldbuilderEditorOverlay {
       this.contextMenuEl,
       this.crosshairEl,
       this.secondaryViewportEl,
+      this.emergencyMapEl,
       this.floatingBarEl,
       this.starKnifeEl,
       this.atlasModalEl,
@@ -337,7 +347,7 @@ export class WorldbuilderEditorOverlay {
         ${systems
           .map(
             (s) =>
-              `<option value="${s.id}" ${s.id === this.activeSystem.id ? 'selected' : ''}>${s.name}${s.isCanon ? ' [CANON]' : ''}</option>`,
+              `<option value="${escapeHtml(s.id)}" ${s.id === this.activeSystem.id ? 'selected' : ''}>${escapeHtml(s.name)}${s.isCanon ? ' [CANON]' : ''}</option>`,
           )
           .join('')}
       </select>
@@ -1084,6 +1094,24 @@ export class WorldbuilderEditorOverlay {
       this.showToast('Exported Spatial Interchange v1');
     });
 
+    el.querySelector('#cg-atlas-pub-exp')?.addEventListener('click', () => {
+      const html = exportStandaloneAtlasHtml({
+        system: this.activeSystem,
+        title: `${this.activeSystem.name} — Portable Atlas`,
+        authorNote: 'Read-only portable atlas exported from Starsilk: The Living All — Cartographer Edition.',
+        annotations: this.cgState.annotations,
+        historicalRecords: CANON_FALLENSTAR_ERAS,
+      });
+      const blob = new Blob([html], { type: 'text/html' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${this.activeSystem.id}.atlas.html`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.showToast('Exported Read-Only Atlas (.html)');
+    });
+
     el.querySelector('#cg-interchange-imp')?.addEventListener('change', async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
@@ -1183,6 +1211,16 @@ export class WorldbuilderEditorOverlay {
         execute: () => {
           this.isSecondaryOpen = !this.isSecondaryOpen;
           this.renderSecondaryViewport();
+        },
+      },
+      {
+        id: 'toggle_emergency_2d',
+        label: 'Emergency 2D Map',
+        shortLabel: '2D Map',
+        category: 'view',
+        execute: () => {
+          this.isEmergency2DOpen = !this.isEmergency2DOpen;
+          this.renderEmergency2DMap();
         },
       },
       {
@@ -1306,6 +1344,50 @@ export class WorldbuilderEditorOverlay {
       this.cgState.secondaryViewMode =
         this.cgState.secondaryViewMode === 'overhead' ? 'sector' : 'overhead';
       this.renderSecondaryViewport();
+    });
+  }
+
+  private renderEmergency2DMap(): void {
+    if (!this.isEmergency2DOpen) {
+      this.emergencyMapEl.style.display = 'none';
+      this.emergencyMapEl.innerHTML = '';
+      return;
+    }
+    this.emergencyMapEl.style.display = 'flex';
+    this.emergencyMapEl.innerHTML = renderEmergency2DMapHtml(
+      this.activeSystem,
+      this.selectedId,
+      this.cgState.annotations,
+      this.cgState.explicitRoutes,
+    );
+    this.emergencyMapEl.querySelector('#cg-emg-restore3d')?.addEventListener('click', () => {
+      this.isEmergency2DOpen = false;
+      this.renderEmergency2DMap();
+      this.showToast('Restored 3D Viewport');
+    });
+    this.emergencyMapEl.querySelector('#cg-emg-save')?.addEventListener('click', () => {
+      const res = this.store.save(this.activeSystem);
+      if (res.ok) this.showToast(`Saved "${this.activeSystem.name}"`);
+      else this.showToast(res.errors?.[0] || 'Canon map protected');
+    });
+    this.emergencyMapEl.querySelector('#cg-emg-note')?.addEventListener('click', () => {
+      this.cgState.annotations.push({
+        id: `emg_ann_${Date.now()}`,
+        title: `2D Note #${this.cgState.annotations.length + 1}`,
+        kind: 'point',
+        inputSource: 'touch',
+        points: [[0, 0, 0]],
+        colorHex: '#fbbf24',
+        note: 'Added in Emergency 2D Cartographic Mode',
+        createdAt: new Date().toISOString(),
+      });
+      this.renderEmergency2DMap();
+    });
+    this.emergencyMapEl.querySelectorAll('.cg-emg-pick').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.selectedId = (el as HTMLElement).dataset.id!;
+        this.renderEmergency2DMap();
+      });
     });
   }
 

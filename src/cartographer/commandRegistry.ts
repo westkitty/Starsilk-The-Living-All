@@ -32,6 +32,7 @@ const DEFAULT_FAVORITES = [
   'toggle_measure',
   'toggle_fieldbook',
   'toggle_secondary_view',
+  'toggle_emergency_2d',
   'pure_observation',
 ];
 

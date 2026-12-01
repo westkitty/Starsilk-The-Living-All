@@ -1,6 +1,7 @@
 import { StarSystemStore } from './starSystemStore';
 import { WorldbuilderScene } from './worldbuilderScene';
 import { WorldbuilderEditorOverlay } from './editorOverlay';
+import { MapScopedUndoManager } from './commandStack';
 import type { StarSystemDefinition } from './types';
 
 /**
@@ -10,10 +11,12 @@ import type { StarSystemDefinition } from './types';
  */
 export class WorldbuilderController {
   public readonly store = new StarSystemStore();
+  public readonly scopedUndo = new MapScopedUndoManager();
   private wbScene: WorldbuilderScene | null = null;
   private editor: WorldbuilderEditorOverlay;
   private activeSystem: StarSystemDefinition;
   private isCanonActive = true;
+  private switchGeneration = 0;
 
   constructor(
     private readonly canvasHost: HTMLElement,
@@ -59,6 +62,7 @@ export class WorldbuilderController {
   }
 
   public async switchSystem(systemId: string): Promise<void> {
+    const gen = ++this.switchGeneration;
     const sys = this.store.get(systemId);
     if (!sys) return;
     this.activeSystem = sys;
@@ -76,13 +80,31 @@ export class WorldbuilderController {
     if (!this.wbScene) {
       this.wbScene = new WorldbuilderScene(this.canvasHost);
       this.wbScene.setOnTransformCommitted((id, pos, rotDeg, scale) => {
-        const ent = this.activeSystem.entities.find((e) => e.id === id);
-        if (ent) {
-          ent.position = pos;
-          ent.rotationDeg = rotDeg;
-          ent.scale = scale;
-          this.store.save(this.activeSystem);
-        }
+        const targetSys = this.activeSystem;
+        const ent = targetSys.entities.find((e) => e.id === id);
+        if (!ent || targetSys.isCanon) return;
+        const prevPos: [number, number, number] = [...ent.position];
+        const prevRot: [number, number, number] = [...ent.rotationDeg];
+        const prevScale = ent.scale;
+        this.scopedUndo.pushAndExecute(targetSys.id, targetSys.isCanon, {
+          label: `Transform ${ent.name}`,
+          mapId: targetSys.id,
+          targetEntityId: id,
+          execute: () => {
+            ent.position = [...pos];
+            ent.rotationDeg = [...rotDeg];
+            ent.scale = scale;
+            this.wbScene?.syncSystemConfigs(targetSys);
+            this.store.save(targetSys);
+          },
+          undo: () => {
+            ent.position = [...prevPos];
+            ent.rotationDeg = [...prevRot];
+            ent.scale = prevScale;
+            this.wbScene?.syncSystemConfigs(targetSys);
+            this.store.save(targetSys);
+          },
+        });
       });
       this.wbScene.setOnStarLongPress((starId) => {
         this.editor.openStarKnifePrompt(starId);
@@ -91,6 +113,7 @@ export class WorldbuilderController {
     this.wbScene.mount();
     this.wbScene.setEditMode(this.editor.getIsEditOpen());
     await this.wbScene.loadSystem(sys);
+    if (gen !== this.switchGeneration) return;
   }
 
   public isRunningCanon(): boolean {

@@ -1,3 +1,10 @@
+import {
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_ENTITIES,
+  containsScriptLikePayload,
+  sanitizeTextField,
+} from './sanitize';
+
 export interface ExtensionEntityCategory {
   id: string;
   label: string;
@@ -33,6 +40,16 @@ export class DeclarativeExtensionRegistry {
     if (!raw || typeof raw !== 'object') {
       return { ok: false, errors: ['Extension package must be a JSON object.'] };
     }
+    const serialized = JSON.stringify(raw);
+    if (serialized.length > MAX_IMPORT_BYTES) {
+      return {
+        ok: false,
+        errors: [`Extension package exceeds max size (${MAX_IMPORT_BYTES} bytes).`],
+      };
+    }
+    if (containsScriptLikePayload(serialized)) {
+      return { ok: false, errors: ['Extension package rejected: unsafe script-like content.'] };
+    }
     const obj = raw as Partial<DeclarativeExtensionPackage>;
     if (obj.schema !== 'starsilk-extension/1') {
       errors.push(`Unsupported extension schema: ${String(obj.schema)}`);
@@ -40,6 +57,9 @@ export class DeclarativeExtensionRegistry {
     if (!obj.id || typeof obj.id !== 'string') errors.push('Extension missing id.');
     if (!obj.name || typeof obj.name !== 'string') errors.push('Extension missing name.');
     if (!Array.isArray(obj.entityCategories)) errors.push('entityCategories must be an array.');
+    if ((obj.entityCategories?.length ?? 0) > MAX_IMPORT_ENTITIES) {
+      errors.push(`Extension exceeds max category count (${MAX_IMPORT_ENTITIES}).`);
+    }
 
     if (errors.length > 0) return { ok: false, errors };
 
@@ -50,7 +70,12 @@ export class DeclarativeExtensionRegistry {
     }
     if (errors.length > 0) return { ok: false, errors };
 
-    const pkg = obj as DeclarativeExtensionPackage;
+    const pkg = JSON.parse(serialized) as DeclarativeExtensionPackage;
+    pkg.name = sanitizeTextField(pkg.name, 100) || pkg.id;
+    pkg.entityCategories = pkg.entityCategories.map((c) => ({
+      ...c,
+      label: sanitizeTextField(c.label, 80) || c.id,
+    }));
     this.packages = this.packages.filter((p) => p.id !== pkg.id);
     this.packages.push(pkg);
     return { ok: true, errors: [], pkg };

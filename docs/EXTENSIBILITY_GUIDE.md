@@ -15,3 +15,19 @@
 4. **Adding a Drakken Strain**: Run `node scripts/generate_draxis_registry.mjs`, `node scripts/build_draxis_library.mjs`, and `node scripts/validate_draxis_assets.mjs`. Both DRAXIS (`draxis.html`) and Worldbuilder (`editorOverlay.ts`) automatically pick it up from `DRAXIS_REGISTRY`.
 5. **Adding a Spacecraft or Orbital Platform**: Add a branch in `buildModularCraft()` inside `src/worldbuilder/entityFactory.ts` (prefixes `civ_`, `adm_`, `orb_`).
 6. **Adding a Scenario Event or Camera Sequence**: Author directly in JSON (`starsilk-scene-package/1`) or via the Worldbuilder Edit Mode Camera Director — no code edits required.
+
+## Cartographer Edition Declarative Extensions (`starsilk-extension/1`)
+- **Zero-TypeScript Entity Categories**: Import a validated `starsilk-extension/1` JSON package in the **CONSTRUCT** workspace (`DeclarativeExtensionRegistry` in `src/cartographer/extensionPackages.ts`):
+  ```json
+  {
+    "schema": "starsilk-extension/1",
+    "id": "ext_survey_markers",
+    "name": "Survey Markers",
+    "version": "1.0.0",
+    "entityCategories": [
+      { "id": "cat_beacon", "label": "Cartographic Beacon", "defaultScale": 1.2, "baseKind": "platform", "accentHex": "#38bdf8" }
+    ]
+  }
+  ```
+- **Presentation & Layer Presets**: Add render profiles in `src/livingAll/renderProfiles.ts` and spatial lenses in `src/cartographer/spatialLenses.ts`.
+- **Interchange**: Export/import cross-project payloads using `starsilk-spatial-interchange/1` (`docs/SPATIAL_INTERCHANGE_CONTRACT.md`). All imported packages are sanitized (`src/cartographer/sanitize.ts`) and enter as non-canon `working` records.
