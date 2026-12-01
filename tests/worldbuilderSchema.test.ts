@@ -38,5 +38,10 @@ describe('Worldbuilder Star System Schema & Store (Loop 02)', () => {
     const imported = store.importPackage(pkg);
     expect(imported.ok).toBe(true);
     expect(imported.system?.id).not.toBe(exp.id);
+
+    const savedAs = store.saveAs(exp, 'My Custom Sector');
+    expect(savedAs.name).toBe('My Custom Sector');
+    expect(savedAs.isCanon).toBe(false);
+    expect(store.reloadSaved(savedAs.id)?.id).toBe(savedAs.id);
   });
 });

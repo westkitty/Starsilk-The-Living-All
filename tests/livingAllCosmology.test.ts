@@ -32,10 +32,11 @@ describe('Living All Cosmology: Starsilk, Zip Gates & Star Knife (Loops 06-07)',
     rig.dispose();
   });
 
-  it('creates persistent Black Hole rig for Star Knife collapse', () => {
+  it('creates extreme Black Hole rig with accretion disk and debris absorption burst', () => {
     const bh = createBlackHoleRig(10, [0, 0, 0]);
     expect(bh.group.name).toBe('COLLAPSED_BLACK_HOLE');
-    bh.update(1.5);
+    bh.absorbDebrisBurst(new THREE.Vector3(25, 0, 10), 0xff5522);
+    bh.update(1.5, 0.03);
     bh.dispose();
   });
 });

@@ -49,6 +49,23 @@ export class StarSystemStore {
     return copy;
   }
 
+  public saveAs(source: StarSystemDefinition, newName: string): StarSystemDefinition {
+    const copy: StarSystemDefinition = JSON.parse(JSON.stringify(source));
+    copy.id = `sys_saved_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    copy.name = newName.trim() || `${source.name} (Saved)`;
+    copy.isCanon = false;
+    copy.createdAt = new Date().toISOString();
+    copy.updatedAt = copy.createdAt;
+    this.systems.push(copy);
+    this.persist();
+    return copy;
+  }
+
+  public reloadSaved(id: string): StarSystemDefinition | null {
+    this.loadFromStorage();
+    return this.get(id) ?? null;
+  }
+
   public save(system: StarSystemDefinition): { ok: boolean; errors?: string[] } {
     if (system.isCanon && system.id === 'fallenstar_prime_canon') {
       return { ok: false, errors: ['Canonical Fallenstar Prime preset is protected. Duplicate it first to edit.'] };

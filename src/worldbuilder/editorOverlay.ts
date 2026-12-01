@@ -26,6 +26,8 @@ export interface EditorCallbacks {
   onSelectSystem: (systemId: string) => void;
   onSystemMutated: (sys: StarSystemDefinition) => void;
   onReloadCurrentSystem: () => void;
+  onReloadSavedSystem: () => void;
+  onCloseSystem: () => void;
   onToggleFallenstarHud: () => void;
   onCloseAllUi: () => void;
 }
@@ -355,8 +357,16 @@ export class WorldbuilderEditorOverlay {
         <div style="display:flex;gap:4px;flex-wrap:wrap;">
           <button id="wb-dup-sys" class="wb-b">Duplicate</button>
           <button id="wb-save-sys" class="wb-b" ${isCanon ? 'disabled' : ''}>Save</button>
+          <button id="wb-saveas-sys" class="wb-b">Save As</button>
+          <button id="wb-reload-sys" class="wb-b" ${isCanon ? 'disabled' : ''}>Reload</button>
+          <button id="wb-close-sys" class="wb-b" ${isCanon ? 'disabled' : ''}>Close System</button>
+          <button id="wb-del-sys" class="wb-b" ${isCanon ? 'disabled' : ''}>Delete</button>
           <button id="wb-exp-sys" class="wb-b">Export JSON</button>
           <label class="wb-b" style="cursor:pointer;">Import<input id="wb-imp-sys" type="file" accept=".json" style="display:none;"/></label>
+        </div>
+        <div id="wb-saveas-row" style="display:none;gap:4px;">
+          <input id="wb-saveas-name" class="wb-in" type="text" placeholder="New Star System name..." style="flex:1;" />
+          <button id="wb-saveas-ok" class="wb-b" type="button">Confirm</button>
         </div>
         <select id="wb-render-prof" class="wb-in">
           ${RENDER_PROFILES.map((p) => `<option value="${p.id}" ${wb?.getRenderProfile() === p.id ? 'selected' : ''}>Render: ${p.label}</option>`).join('')}
@@ -506,6 +516,26 @@ export class WorldbuilderEditorOverlay {
       if (copy) this.callbacks.onSelectSystem(copy.id);
     });
     el.querySelector('#wb-save-sys')?.addEventListener('click', () => { this.store.save(this.activeSystem); });
+    el.querySelector('#wb-saveas-sys')?.addEventListener('click', () => {
+      const row = el.querySelector('#wb-saveas-row') as HTMLElement | null;
+      if (row) row.style.display = row.style.display === 'flex' ? 'none' : 'flex';
+    });
+    el.querySelector('#wb-saveas-ok')?.addEventListener('click', () => {
+      const nameInput = el.querySelector('#wb-saveas-name') as HTMLInputElement | null;
+      const saved = this.store.saveAs(this.activeSystem, nameInput?.value || `${this.activeSystem.name} Saved`);
+      this.callbacks.onSelectSystem(saved.id);
+    });
+    el.querySelector('#wb-reload-sys')?.addEventListener('click', () => {
+      this.callbacks.onReloadSavedSystem();
+    });
+    el.querySelector('#wb-close-sys')?.addEventListener('click', () => {
+      this.callbacks.onCloseSystem();
+    });
+    el.querySelector('#wb-del-sys')?.addEventListener('click', () => {
+      if (this.store.remove(this.activeSystem.id)) {
+        this.callbacks.onCloseSystem();
+      }
+    });
     el.querySelector('#wb-exp-sys')?.addEventListener('click', () => {
       const pkg = this.store.exportPackage(this.activeSystem.id);
       if (!pkg) return;

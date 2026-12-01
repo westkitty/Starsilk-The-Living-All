@@ -39,6 +39,19 @@ export class WorldbuilderController {
             this.store.save(this.activeSystem);
           }
         },
+        onReloadSavedSystem: () => {
+          if (this.isCanonActive) return;
+          const saved = this.store.reloadSaved(this.activeSystem.id);
+          if (saved) {
+            this.activeSystem = saved;
+            this.editor.setActiveSystem(saved);
+            this.wbScene?.loadSystem(saved);
+          }
+        },
+        onCloseSystem: () => {
+          this.wbScene?.clearSystem();
+          void this.switchSystem('fallenstar_prime_canon');
+        },
         onToggleFallenstarHud: () => this.onToggleCanonHud(),
         onCloseAllUi: () => this.onHideCanonHud(),
       },

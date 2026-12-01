@@ -31,6 +31,16 @@ interface EntityRuntime {
   effect: WorldbuilderCausalEffect;
 }
 
+interface InfallTrack {
+  r: number;
+  angle: number;
+  y: number;
+  angularVel: number;
+  radialVel: number;
+  consumed: boolean;
+  colorHex: number;
+}
+
 export class WorldbuilderScene {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene = new THREE.Scene();
@@ -49,6 +59,9 @@ export class WorldbuilderScene {
   private entities = new Map<string, EntityRuntime>();
   private externalUrls = new Map<string, string>();
   private preCollapseSnapshot: string | null = null;
+  private infallTracks = new Map<string, InfallTrack>();
+  private collapseElapsed = 0;
+  private destructionStats = { bodiesConsumed: 0, entitiesConsumed: 0, gatesConsumed: 0 };
 
   private ambientLight = new THREE.AmbientLight(0x334155, 0.55);
   private authoringGroup = new THREE.Group();
@@ -339,23 +352,68 @@ export class WorldbuilderScene {
     }
     if (this.system.locationMeta.starCollapsed) return false;
     this.preCollapseSnapshot = JSON.stringify(this.system);
+
+    // Capture current world positions before reload so every object spirals in from where it was
+    const prevWorldPos = new Map<string, THREE.Vector3>();
+    const tmp = new THREE.Vector3();
+    this.bodies.forEach((b, id) => { b.rig.group.getWorldPosition(tmp); prevWorldPos.set(id, tmp.clone()); });
+    this.entities.forEach((e, id) => { e.visual.group.getWorldPosition(tmp); prevWorldPos.set(id, tmp.clone()); });
+    this.zipGates.forEach((g, id) => { g.group.getWorldPosition(tmp); prevWorldPos.set(id, tmp.clone()); });
+
     this.system.locationMeta.starCollapsed = true;
     this.system.locationMeta.starsilkEnabled = false;
+    this.collapseElapsed = 0;
+    this.destructionStats = { bodiesConsumed: 0, entitiesConsumed: 0, gatesConsumed: 0 };
+
     for (const b of this.system.bodies) {
       b.inhabitedLights = false;
-      b.scarLevel = Math.min(1, b.scarLevel + 0.45);
+      b.scarLevel = 1.0;
     }
     for (const g of this.system.locationMeta.zipGates) {
       g.state = 'unavailable';
     }
-    void this.loadSystem(this.system);
+    void this.loadSystem(this.system).then(() => {
+      this.initInfallTracks(prevWorldPos);
+    });
     return true;
+  }
+
+  private initInfallTracks(prevWorldPos: Map<string, THREE.Vector3>): void {
+    this.infallTracks.clear();
+    const starCenter = this.system?.stars[0]?.position ? new THREE.Vector3(...this.system.stars[0].position) : new THREE.Vector3();
+    const addTrack = (id: string, fallbackPos: THREE.Vector3, colorHex: number) => {
+      const p = (prevWorldPos.get(id) || fallbackPos).clone().sub(starCenter);
+      const r = Math.max(8, Math.hypot(p.x, p.z));
+      const angle = Math.atan2(p.z, p.x);
+      this.infallTracks.set(id, {
+        r,
+        angle,
+        y: p.y,
+        angularVel: 0.75 + Math.random() * 0.45,
+        radialVel: Math.max(3.5, r / 9.5),
+        consumed: false,
+        colorHex,
+      });
+    };
+
+    this.bodies.forEach((b, id) => {
+      addTrack(id, b.rig.group.position, new THREE.Color(b.cfg.primaryColor).getHex());
+    });
+    this.zipGates.forEach((g, id) => {
+      addTrack(id, g.group.position, 0x38bdf8);
+    });
+    this.entities.forEach((e, id) => {
+      addTrack(id, e.visual.group.position, 0xff5a36);
+    });
   }
 
   public restorePreCollapseCheckpoint(): LivingAllExtendedSystem | null {
     if (!this.preCollapseSnapshot) return null;
     const restored = JSON.parse(this.preCollapseSnapshot) as LivingAllExtendedSystem;
     this.preCollapseSnapshot = null;
+    this.infallTracks.clear();
+    this.collapseElapsed = 0;
+    this.destructionStats = { bodiesConsumed: 0, entitiesConsumed: 0, gatesConsumed: 0 };
     void this.loadSystem(restored);
     return restored;
   }
@@ -480,11 +538,15 @@ export class WorldbuilderScene {
       s.rig.update(this.simTime);
       this.ribbons.get(id)?.update(this.simTime, s.rig.group.position);
     });
-    this.blackHoles.forEach((bh) => bh.update(this.simTime));
+    this.blackHoles.forEach((bh) => bh.update(this.simTime, dt));
     this.zipGates.forEach((g) => g.update(this.simTime));
     this.bodies.forEach((b) => b.rig.update(stepDt, this.simTime, primaryStarPos));
 
     const collapsed = Boolean(this.system?.locationMeta?.starCollapsed);
+    if (collapsed) {
+      this.collapseElapsed += dt;
+      this.stepGravitationalDestruction(dt);
+    }
     const tmpOrigin = new THREE.Vector3();
     this.entities.forEach((ent) => {
       if (!collapsed) ent.visual.animator?.update(stepDt);
@@ -508,6 +570,14 @@ export class WorldbuilderScene {
       systemId: this.system?.id ?? null,
       editMode: this.editMode,
       starCollapsed: collapsed,
+      collapseElapsed: Number(this.collapseElapsed.toFixed(2)),
+      destructionStats: {
+        ...this.destructionStats,
+        totalDestroyed:
+          this.destructionStats.bodiesConsumed +
+          this.destructionStats.entitiesConsumed +
+          this.destructionStats.gatesConsumed,
+      },
       zipGates: this.zipGates.size,
       renderProfile: this.renderProfile,
       simTime: Number(this.simTime.toFixed(2)),
@@ -520,9 +590,71 @@ export class WorldbuilderScene {
     };
   }
 
+  private stepGravitationalDestruction(dt: number): void {
+    const bh = this.blackHoles.values().next().value as BlackHoleRig | undefined;
+    const starRadius = this.system?.stars[0]?.radius ?? 10;
+    const horizonR = starRadius * 1.05;
+    const bhCenter = bh ? bh.group.position : new THREE.Vector3();
+
+    const advanceTrack = (
+      id: string,
+      obj: THREE.Object3D,
+      baseScale: number,
+      onConsume: () => void,
+    ) => {
+      const tr = this.infallTracks.get(id);
+      if (!tr || tr.consumed) return;
+      // Accelerating spiral infall
+      tr.radialVel += dt * (4.5 + (starRadius * 3.5) / Math.max(2, tr.r));
+      tr.angularVel += dt * (1.2 + (starRadius * 1.8) / Math.max(2, tr.r));
+      tr.r = Math.max(0, tr.r - tr.radialVel * dt);
+      tr.angle += tr.angularVel * dt;
+      tr.y *= Math.max(0, 1 - dt * 1.2);
+
+      obj.position.set(
+        bhCenter.x + Math.cos(tr.angle) * tr.r,
+        bhCenter.y + tr.y,
+        bhCenter.z + Math.sin(tr.angle) * tr.r,
+      );
+      obj.lookAt(bhCenter);
+
+      // Tidal spaghettification stretch near the horizon
+      if (tr.r < horizonR * 3.4) {
+        const stretch = 1 + (1 - tr.r / (horizonR * 3.4)) * 2.6;
+        const squash = Math.max(0.25, 1 / Math.sqrt(stretch));
+        obj.scale.set(baseScale * squash, baseScale * squash, baseScale * stretch);
+      }
+
+      if (tr.r <= horizonR) {
+        tr.consumed = true;
+        obj.visible = false;
+        bh?.absorbDebrisBurst(obj.position, tr.colorHex);
+        onConsume();
+      }
+    };
+
+    this.bodies.forEach((b, id) => {
+      b.orbitLine.visible = false;
+      advanceTrack(id, b.rig.group, 1, () => {
+        this.destructionStats.bodiesConsumed++;
+      });
+    });
+    this.zipGates.forEach((g, id) => {
+      advanceTrack(id, g.group, g.cfg.scale, () => {
+        this.destructionStats.gatesConsumed++;
+      });
+    });
+    this.entities.forEach((e, id) => {
+      advanceTrack(id, e.visual.group, e.cfg.scale, () => {
+        this.destructionStats.entitiesConsumed++;
+      });
+    });
+  }
+
   private updateOrbitsAndAttachments(_stepDt: number): void {
     const parentPos = new THREE.Vector3();
     const collapsed = Boolean(this.system?.locationMeta?.starCollapsed);
+    if (collapsed) return; // Gravitational infall takes over all orbital transforms
 
     for (const kind of ['planet', 'moon'] as const) {
       this.bodies.forEach((b) => {
