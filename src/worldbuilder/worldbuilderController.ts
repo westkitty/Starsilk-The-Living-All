@@ -3,6 +3,9 @@ import { WorldbuilderScene } from './worldbuilderScene';
 import { WorldbuilderEditorOverlay } from './editorOverlay';
 import { MapScopedUndoManager } from './commandStack';
 import type { StarSystemDefinition } from './types';
+import type { WorkspaceModeId, SpatialLensId } from '../cartographer/commandRegistry';
+import type { CartographerFieldbookStore } from '../cartographer/fieldbook';
+import type { QualityPresetId } from '../cartographer/renderGovernor';
 
 /**
  * Bridges the canonical Fallenstar Prime simulator (OrbitalScene) with
@@ -23,6 +26,7 @@ export class WorldbuilderController {
     private readonly onSetCanonVisible: (visible: boolean) => void,
     private readonly onToggleCanonHud: () => void,
     private readonly onHideCanonHud: () => void,
+    private readonly onReturnToMenu?: () => void,
   ) {
     this.activeSystem = this.store.get('fallenstar_prime_canon')!;
     this.editor = new WorldbuilderEditorOverlay(
@@ -57,6 +61,7 @@ export class WorldbuilderController {
         },
         onToggleFallenstarHud: () => this.onToggleCanonHud(),
         onCloseAllUi: () => this.onHideCanonHud(),
+        onReturnToMenu: () => this.onReturnToMenu?.(),
       },
     );
   }
@@ -118,6 +123,38 @@ export class WorldbuilderController {
 
   public isRunningCanon(): boolean {
     return this.isCanonActive;
+  }
+
+  public getActiveSystem(): StarSystemDefinition {
+    return this.activeSystem;
+  }
+
+  public getFieldbookStore(): CartographerFieldbookStore {
+    return this.editor.fieldbook;
+  }
+
+  public openWorkspace(ws: WorkspaceModeId, openStudio = true): void {
+    this.editor.openWorkspace(ws, openStudio);
+  }
+
+  public openNewMapPrompt(): void {
+    this.editor.openNewMapPrompt();
+  }
+
+  public dismissWorkspaceOverlays(): void {
+    this.editor.dismissAll();
+  }
+
+  public getSessionMeta(): { workspace: WorkspaceModeId; activeLens: SpatialLensId; historicalYear: number } {
+    return this.editor.getSessionMeta();
+  }
+
+  public applyThresholdPreferences(prefs: {
+    qualityPreset: QualityPresetId;
+    leftHanded: boolean;
+    audioEnabled: boolean;
+  }): void {
+    this.editor.applyThresholdPreferences(prefs);
   }
 
   public update(dt: number): void {

@@ -77,6 +77,20 @@
 
 ---
 
+## 2C. The Threshold Entrance (`T01–T30`) Acceptance Matrix
+
+| ID | Criterion | Status | Evidence |
+|---|---|---|---|
+| T01–T03 | Cold launch presents The Threshold first with 0 HUD flash & immediate interaction | PASS | `src/main.ts` (`body.threshold-active`), Browser QA |
+| T04–T05 | Canonical Fallenstar Prime `timeElapsed` stays `0` while menu is open | PASS | `src/main.ts` (`if (threshold.isActive())` skips `engine.step`), Browser QA |
+| T06 | Background WebGL failure degrades to CSS astronomical gradient | PASS | `src/style.css` (`#threshold-root`) |
+| T07–T14 | Explore, Continue, Create a Map, Map Library, Fallenstar Prime, DRAXIS, Production, Fieldbook, Settings | PASS | `src/cartographer/thresholdOverlay.ts`, Browser QA |
+| T15–T19 | Return to Menu saves resumable session & isolates menu input/loops | PASS | `src/main.ts`, `src/worldbuilder/editorOverlay.ts`, `tests/threshold.test.ts` |
+| T20–T24 | Responsive Desktop/Tablet/Phone layouts, 48px touch targets, reduced motion, opt-in audio | PASS | `src/style.css`, `tests/threshold.test.ts`, Browser QA |
+| T25–T30 | Existing capabilities intact, Vitest + build + live GitHub Pages verified | PASS | Vitest (`16/16` files), `npm run build`, Live Pages QA |
+
+---
+
 ## 3. Manual Physical-Device Checklist (`M01–M18` — `NOT RUN` on Physical Hardware)
 
 Target hardware: Samsung Galaxy Tab S9 Ultra (S Pen), Samsung Galaxy Tab S6, Samsung Galaxy S21+, Desktop browser.

@@ -53,6 +53,7 @@ export interface EditorCallbacks {
   onCloseSystem: () => void;
   onToggleFallenstarHud: () => void;
   onCloseAllUi: () => void;
+  onReturnToMenu?: () => void;
 }
 
 /**
@@ -221,6 +222,7 @@ export class WorldbuilderEditorOverlay {
 
   private bindGlobalKeys(): void {
     window.addEventListener('keydown', (e) => {
+      if (document.body.classList.contains('threshold-active')) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
         if (e.key === 'Escape') this.dismissAll();
@@ -359,8 +361,13 @@ export class WorldbuilderEditorOverlay {
       <label class="wb-bar-btn" style="display:inline-flex;align-items:center;cursor:pointer;">Import<input id="wb-bar-import-file" type="file" accept=".json" style="display:none;"/></label>
       <button id="wb-bar-export-btn" class="wb-bar-btn" type="button">Export</button>
       <button id="wb-bar-studio-btn" class="wb-bar-btn" type="button">${this.isEditOpen ? 'Close Studio' : 'Studio'}</button>
+      <button id="wb-bar-menu-btn" class="wb-bar-btn" type="button" title="Return to Main Menu">Menu</button>
       <button id="wb-bar-collapse-btn" class="wb-bar-btn" type="button" title="Collapse Map Bar">−</button>
     `;
+
+    this.mapBarEl.querySelector('#wb-bar-menu-btn')?.addEventListener('click', () => {
+      this.callbacks.onReturnToMenu?.();
+    });
 
     this.mapBarEl.querySelector('#wb-bar-open-select')?.addEventListener('change', (e) => {
       const id = (e.target as HTMLSelectElement).value;
@@ -505,6 +512,40 @@ export class WorldbuilderEditorOverlay {
 
   public getIsEditOpen(): boolean {
     return this.isEditOpen;
+  }
+
+  public openWorkspace(ws: WorkspaceModeId, openStudio = true): void {
+    this.cgState.workspace = ws;
+    this.setPureObservation(false);
+    this.setEditOpen(openStudio);
+  }
+
+  public openNewMapPrompt(): void {
+    this.setPureObservation(false);
+    this.isMapBarCollapsed = false;
+    this.activeMapPopover = 'new';
+    this.renderMapBar();
+  }
+
+  public getSessionMeta(): { workspace: WorkspaceModeId; activeLens: SpatialLensId; historicalYear: number } {
+    return {
+      workspace: this.cgState.workspace,
+      activeLens: this.cgState.activeLens,
+      historicalYear: this.cgState.historicalYear,
+    };
+  }
+
+  public applyThresholdPreferences(prefs: {
+    qualityPreset: QualityPresetId;
+    leftHanded: boolean;
+    audioEnabled: boolean;
+  }): void {
+    this.renderGovernor.setPreset(prefs.qualityPreset);
+    this.cgState.leftHanded = prefs.leftHanded;
+    if (this.audio.enabled !== prefs.audioEnabled) {
+      this.audio.toggle();
+    }
+    this.renderCommandDock();
   }
 
   public openStarKnifePrompt(_starId: string): void {

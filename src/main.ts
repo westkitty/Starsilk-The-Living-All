@@ -5,11 +5,15 @@ import { CameraMode } from './scene/cameraState';
 import { OrbitalScene } from './scene/orbitalScene';
 import { HudController } from './ui/hud';
 import { WorldbuilderController } from './worldbuilder/worldbuilderController';
+import { ThresholdOverlay } from './cartographer/thresholdOverlay';
+import { saveResumableSession } from './cartographer/thresholdState';
 
 const appEl = document.getElementById('app');
 if (!appEl) {
   throw new Error('Missing #app mount element');
 }
+
+document.body.classList.add('threshold-active');
 
 const canvasHost = document.createElement('main');
 canvasHost.id = 'canvas-host';
@@ -21,7 +25,7 @@ appEl.appendChild(hudHost);
 
 const engine = new OrbitalConstructionEngine('standard', 303);
 
-let isPlaying = true;
+let isPlaying = false;
 let simSpeed = 1;
 let cameraMode: CameraMode = 'system';
 let selectedSegmentIndex = 0;
@@ -141,6 +145,7 @@ const hud = new HudController(hudHost, {
 
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
+  if (threshold.isActive()) return;
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if (e.code === 'Space') {
     e.preventDefault();
@@ -192,16 +197,98 @@ const worldbuilder = new WorldbuilderController(
   },
   () => hud.toggleHud(),
   () => hud.setHudVisible(false),
+  () => {
+    const meta = worldbuilder.getSessionMeta();
+    const activeSys = worldbuilder.getActiveSystem();
+    saveResumableSession({
+      systemId: activeSys.id,
+      systemName: activeSys.name,
+      isCanon: activeSys.isCanon,
+      workspace: meta.workspace,
+      activeLens: meta.activeLens,
+      historicalYear: meta.historicalYear,
+      simTimeElapsed: engine.timeElapsed,
+    });
+    isPlaying = false;
+    hud.setHudVisible(false);
+    worldbuilder.dismissWorkspaceOverlays();
+    threshold.open();
+  },
 );
+
+const threshold = new ThresholdOverlay(
+  appEl,
+  worldbuilder.store,
+  worldbuilder.getFieldbookStore(),
+  {
+    onExplore: () => {
+      isPlaying = false;
+      hud.setHudVisible(false);
+      void worldbuilder.switchSystem('fallenstar_prime_canon');
+      worldbuilder.openWorkspace('survey', false);
+    },
+    onContinue: (session) => {
+      hud.setHudVisible(false);
+      void worldbuilder.switchSystem(session.systemId);
+      worldbuilder.openWorkspace(session.workspace, !session.isCanon);
+      if (session.systemId === 'fallenstar_prime_canon') {
+        isPlaying = true;
+      }
+    },
+    onCreateMap: () => {
+      isPlaying = false;
+      hud.setHudVisible(false);
+      worldbuilder.openNewMapPrompt();
+    },
+    onOpenSystem: (systemId) => {
+      hud.setHudVisible(false);
+      void worldbuilder.switchSystem(systemId);
+      isPlaying = systemId === 'fallenstar_prime_canon';
+    },
+    onEnterFallenstarPrime: () => {
+      void worldbuilder.switchSystem('fallenstar_prime_canon');
+      isPlaying = true;
+      hud.setHudVisible(false);
+    },
+    onOpenProduction: () => {
+      isPlaying = false;
+      hud.setHudVisible(false);
+      worldbuilder.openWorkspace('produce', true);
+    },
+    onOpenFieldbook: () => {
+      isPlaying = false;
+      hud.setHudVisible(false);
+      worldbuilder.openWorkspace('survey', true);
+    },
+    onPreferencesChanged: (prefs) => {
+      worldbuilder.applyThresholdPreferences(prefs);
+    },
+  },
+);
+
+worldbuilder.applyThresholdPreferences(threshold.getPreferences());
 
 window.addEventListener('resize', () => worldbuilder.resize());
 
 let lastTime = performance.now();
 let hudAccum = 0;
+let backdropSignaled = false;
 
 function animate(now: number): void {
   const realDt = Math.min(0.1, (now - lastTime) / 1000);
   lastTime = now;
+
+  if (threshold.isActive()) {
+    // Isolate canonical Fallenstar Prime simulation time while The Threshold is open
+    const bgDt = threshold.getPreferences().backgroundAnimation ? realDt : 0;
+    scene.update(engine, bgDt);
+    if (!backdropSignaled) {
+      backdropSignaled = true;
+      threshold.setBackgroundStatus(true, false);
+    }
+    requestAnimationFrame(animate);
+    return;
+  }
 
   if (worldbuilder.isRunningCanon()) {
     if (isPlaying) {
