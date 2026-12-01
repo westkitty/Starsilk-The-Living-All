@@ -8,6 +8,7 @@ export type ExplorationCameraMode =
   | 'follow_target'
   | 'chase'
   | 'surface_view'
+  | 'bridge_view'
   | 'cinematic_path';
 
 export interface CameraDirectorState {
@@ -131,6 +132,8 @@ export class CameraDirector {
       const offset =
         this.state.mode === 'chase'
           ? new THREE.Vector3(0, 4, -12)
+          : this.state.mode === 'bridge_view'
+          ? new THREE.Vector3(0, 1.4, 2.2)
           : this.state.mode === 'surface_view'
           ? new THREE.Vector3(0, 2.2, 6)
           : new THREE.Vector3(8, 5, 10);

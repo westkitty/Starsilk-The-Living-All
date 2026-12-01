@@ -12,7 +12,43 @@ export interface LoadedEntityVisual {
 
 const gltfLoader = new GLTFLoader();
 
+function buildShardlingRig(assetId: string): THREE.Group {
+  const g = new THREE.Group();
+  const isArchivist = assetId === 'char_shardling_archivist';
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: isArchivist ? 0x1e293b : 0x0f172a,
+    roughness: 0.35,
+    metalness: 0.45,
+  });
+  const maskMat = new THREE.MeshStandardMaterial({
+    color: isArchivist ? 0x7dd3fc : 0xfbbf24,
+    emissive: isArchivist ? 0x0284c7 : 0xd97706,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+  const cloakMat = new THREE.MeshStandardMaterial({
+    color: isArchivist ? 0x0c4a6e : 0x334155,
+    roughness: 0.72,
+    side: THREE.DoubleSide,
+  });
+
+  const torso = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), bodyMat);
+  torso.scale.set(0.85, 1.45, 0.7);
+  const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.65, 1.35, 6, 1, true), cloakMat);
+  cloak.position.y = -0.35;
+  const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 0), maskMat);
+  head.position.y = 0.85;
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.04, 6, 20), maskMat);
+  halo.position.y = 0.9;
+  halo.rotation.x = Math.PI / 3;
+  g.add(torso, cloak, head, halo);
+  return g;
+}
+
 function buildModularCraft(assetId: string): THREE.Group {
+  if (assetId.startsWith('char_shardling')) {
+    return buildShardlingRig(assetId);
+  }
   const g = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({
     color: assetId.startsWith('adm_') ? 0x1e293b : assetId.startsWith('orb_') ? 0x334155 : 0x475569,

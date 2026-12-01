@@ -20,6 +20,9 @@ import {
   type ShotAspectRatio,
   type StarsilkProduction,
 } from '../livingAll/productionDirector';
+import { computeCausalDiff, computeOsculatingOrbit } from '../livingAll/orbitalAnalytics';
+import { buildSectorGraph } from '../livingAll/sectorAtlas';
+import { DestructionLedger, StarsilkAudioSynth } from '../livingAll/soundAndLedger';
 import type { LivingAllExtendedSystem, ZipGateConfig } from '../livingAll/locationTypes';
 
 export interface EditorCallbacks {
@@ -43,17 +46,22 @@ export class WorldbuilderEditorOverlay {
   private paletteEl: HTMLElement;
   private floatingBarEl: HTMLElement;
   private starKnifeEl: HTMLElement;
+  private atlasModalEl: HTMLElement;
   private editPanelEl: HTMLElement;
   private aspectFrameEl: HTMLElement;
 
   private isEditOpen = false;
   private isPaletteOpen = false;
   private isFloatingBarOpen = false;
+  private isAtlasOpen = false;
   private selectedId: string | null = null;
   private activeSystem: LivingAllExtendedSystem;
   public readonly undoStack = new UndoRedoStack();
   private witness = new WitnessModeDirector();
   private activeProduction: StarsilkProduction = loadProductions()[0];
+  private ledger = new DestructionLedger();
+  private audio = new StarsilkAudioSynth();
+  private lastForkDiffSummary = '';
 
   constructor(
     hostEl: HTMLElement,
@@ -83,6 +91,11 @@ export class WorldbuilderEditorOverlay {
     this.starKnifeEl.style.cssText =
       'display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(360px,90vw);background:rgba(12,10,16,0.96);border:1px solid #38bdf8;border-radius:8px;padding:14px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.8);';
 
+    this.atlasModalEl = document.createElement('div');
+    this.atlasModalEl.id = 'wb-atlas-modal';
+    this.atlasModalEl.style.cssText =
+      'display:none;position:fixed;top:10%;left:50%;transform:translateX(-50%);width:min(640px,94vw);max-height:78vh;overflow-y:auto;background:rgba(7,10,18,0.96);border:1px solid #38bdf8;border-radius:8px;padding:14px;pointer-events:auto;box-shadow:0 24px 60px rgba(0,0,0,0.85);font-size:12px;';
+
     this.paletteEl = document.createElement('div');
     this.paletteEl.style.cssText =
       'display:none;position:fixed;top:14%;left:50%;transform:translateX(-50%);width:min(540px,92vw);background:rgba(10,14,22,0.96);border:1px solid #38bdf8;border-radius:8px;padding:12px;pointer-events:auto;box-shadow:0 20px 50px rgba(0,0,0,0.7);';
@@ -95,6 +108,7 @@ export class WorldbuilderEditorOverlay {
       this.aspectFrameEl,
       this.floatingBarEl,
       this.starKnifeEl,
+      this.atlasModalEl,
       this.paletteEl,
       this.editPanelEl,
     );
@@ -118,6 +132,9 @@ export class WorldbuilderEditorOverlay {
       } else if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
         e.preventDefault();
         this.setPaletteOpen(!this.isPaletteOpen);
+      } else if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        this.setAtlasOpen(!this.isAtlasOpen);
       } else if (e.shiftKey && e.key.toLowerCase() === 'x') {
         e.preventDefault();
         this.openStarKnifePrompt(this.activeSystem.stars[0]?.id || 'star_primary');
@@ -165,10 +182,17 @@ export class WorldbuilderEditorOverlay {
     if (open) this.renderPalette();
   }
 
+  public setAtlasOpen(open: boolean): void {
+    this.isAtlasOpen = open;
+    this.atlasModalEl.style.display = open ? 'block' : 'none';
+    if (open) this.renderAtlasModal();
+  }
+
   public dismissAll(): void {
     this.setEditOpen(false);
     this.setPaletteOpen(false);
     this.setFloatingBarOpen(false);
+    this.setAtlasOpen(false);
     this.starKnifeEl.style.display = 'none';
     this.aspectFrameEl.style.display = 'none';
     this.callbacks.onCloseAllUi();
@@ -216,10 +240,18 @@ export class WorldbuilderEditorOverlay {
     this.starKnifeEl.querySelector('#sk-confirm')?.addEventListener('click', () => {
       const wb = this.getWbScene();
       if (wb?.triggerStarKnifeCollapse()) {
+        this.ledger.recordCollapse(
+          this.activeSystem.name,
+          this.activeSystem.bodies.length,
+          this.activeSystem.entities.length,
+          this.activeSystem.locationMeta?.zipGates.length || 0,
+        );
+        this.audio.playCollapseTransient();
         this.store.save(this.activeSystem);
       }
       this.starKnifeEl.style.display = 'none';
       if (this.isEditOpen) this.renderEditPanel();
+      if (this.isAtlasOpen) this.renderAtlasModal();
     });
     this.starKnifeEl.querySelector('#sk-restore')?.addEventListener('click', () => {
       const wb = this.getWbScene();
@@ -240,6 +272,8 @@ export class WorldbuilderEditorOverlay {
       <button id="fb-play" class="fb-b" type="button">${pb.playing ? 'Pause' : 'Play'}</button>
       <button id="fb-witness" class="fb-b" type="button">${this.witness.enabled ? 'Witness: ON' : 'Witness'}</button>
       <button id="fb-next" class="fb-b" type="button">Next Event</button>
+      <button id="fb-atlas" class="fb-b" type="button">Atlas (M)</button>
+      <button id="fb-sound" class="fb-b" type="button">${this.audio.enabled ? 'Sound: ON' : 'Sound: OFF'}</button>
       <button id="fb-overview" class="fb-b" type="button">Overview</button>
       <button id="fb-png" class="fb-b" type="button">Capture</button>
       <button id="fb-edit" class="fb-b" type="button">Edit (E)</button>
@@ -270,6 +304,11 @@ export class WorldbuilderEditorOverlay {
         this.witness.enabled = true;
         wb.cameraDirector.state.aimId = tgt.id;
       }
+      this.renderFloatingBar();
+    });
+    this.floatingBarEl.querySelector('#fb-atlas')?.addEventListener('click', () => this.setAtlasOpen(!this.isAtlasOpen));
+    this.floatingBarEl.querySelector('#fb-sound')?.addEventListener('click', () => {
+      this.audio.toggle();
       this.renderFloatingBar();
     });
     this.floatingBarEl.querySelector('#fb-overview')?.addEventListener('click', () => {
@@ -356,14 +395,18 @@ export class WorldbuilderEditorOverlay {
         </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;">
           <button id="wb-dup-sys" class="wb-b">Duplicate</button>
+          <button id="wb-fork-diff" class="wb-b">Fork &amp; Diff</button>
           <button id="wb-save-sys" class="wb-b" ${isCanon ? 'disabled' : ''}>Save</button>
           <button id="wb-saveas-sys" class="wb-b">Save As</button>
           <button id="wb-reload-sys" class="wb-b" ${isCanon ? 'disabled' : ''}>Reload</button>
           <button id="wb-close-sys" class="wb-b" ${isCanon ? 'disabled' : ''}>Close System</button>
           <button id="wb-del-sys" class="wb-b" ${isCanon ? 'disabled' : ''}>Delete</button>
+          <button id="wb-atlas-btn" class="wb-b">Atlas (M)</button>
+          <button id="wb-sound-btn" class="wb-b">${this.audio.enabled ? 'Sound: ON' : 'Sound: OFF'}</button>
           <button id="wb-exp-sys" class="wb-b">Export JSON</button>
           <label class="wb-b" style="cursor:pointer;">Import<input id="wb-imp-sys" type="file" accept=".json" style="display:none;"/></label>
         </div>
+        ${this.lastForkDiffSummary ? `<div style="font-size:10px;color:#7dd3fc;background:#0b1526;padding:4px 6px;border-radius:4px;">${this.lastForkDiffSummary}</div>` : ''}
         <div id="wb-saveas-row" style="display:none;gap:4px;">
           <input id="wb-saveas-name" class="wb-in" type="text" placeholder="New Star System name..." style="flex:1;" />
           <button id="wb-saveas-ok" class="wb-b" type="button">Confirm</button>
@@ -383,6 +426,7 @@ export class WorldbuilderEditorOverlay {
           <button id="wb-add-drk" class="wb-b">+ Drakken</button>
           <button id="wb-add-ship" class="wb-b">+ Ship</button>
           <button id="wb-add-plat" class="wb-b">+ Platform</button>
+          <button id="wb-add-shard" class="wb-b">+ Shardling</button>
           <button id="wb-add-gate" class="wb-b">+ Zip Gate</button>
           <label class="wb-b" style="cursor:pointer;">+ Durable GLB<input id="wb-imp-glb" type="file" accept=".glb" style="display:none;"/></label>
         </div>
@@ -420,15 +464,21 @@ export class WorldbuilderEditorOverlay {
         <label>Radius <input id="wb-star-rad" class="wb-in" type="number" step="0.5" value="${selStar.radius}" /></label>
       </div>` : ''}
 
-      ${selBody ? `
+      ${selBody ? (() => {
+        const orb = computeOsculatingOrbit(selBody, sys.stars[0]?.radius || 10);
+        return `
       <div class="wb-sec">
         <div class="wb-h">Body Inspector: ${selBody.name}</div>
+        <div style="font-size:10px;font-family:monospace;color:${orb.status === 'bound' ? '#6ee7b7' : '#f87171'};background:#09111e;padding:4px 6px;border-radius:4px;">
+          Orbit [${orb.status.toUpperCase()}] a=${orb.semiMajorAxis} · q=${orb.periapsis} · Q=${orb.apoapsis} · e=${orb.eccentricity} · T=${orb.periodSec}s
+        </div>
         <label>Type <select id="wb-body-type" class="wb-in">
           ${(['terrestrial', 'gas_giant', 'rocky', 'cryo_ice', 'volcanic', 'oceanic', 'inhabited'] as PlanetTemplateType[]).map((t) => `<option value="${t}" ${t === selBody.planetType ? 'selected' : ''}>${t}</option>`).join('')}
         </select></label>
         <label>Scar (0-1) <input id="wb-body-scar" class="wb-in" type="number" step="0.1" min="0" max="1" value="${selBody.scarLevel}" /></label>
         <button id="wb-del-obj" class="wb-b" style="border-color:#7f1d1d;color:#fecdd3;">Delete Body</button>
-      </div>` : ''}
+      </div>`;
+      })() : ''}
 
       ${selEnt ? `
       <div class="wb-sec">
@@ -515,6 +565,19 @@ export class WorldbuilderEditorOverlay {
       const copy = this.store.duplicate(this.activeSystem.id);
       if (copy) this.callbacks.onSelectSystem(copy.id);
     });
+    el.querySelector('#wb-fork-diff')?.addEventListener('click', () => {
+      const fork = this.store.duplicate(this.activeSystem.id, `${this.activeSystem.name} [Fork]`);
+      if (fork) {
+        const diff = computeCausalDiff(this.activeSystem, fork);
+        this.lastForkDiffSummary = `Forked: ${diff.summary}`;
+        this.callbacks.onSelectSystem(fork.id);
+      }
+    });
+    el.querySelector('#wb-atlas-btn')?.addEventListener('click', () => this.setAtlasOpen(!this.isAtlasOpen));
+    el.querySelector('#wb-sound-btn')?.addEventListener('click', () => {
+      this.audio.toggle();
+      this.renderEditPanel();
+    });
     el.querySelector('#wb-save-sys')?.addEventListener('click', () => { this.store.save(this.activeSystem); });
     el.querySelector('#wb-saveas-sys')?.addEventListener('click', () => {
       const row = el.querySelector('#wb-saveas-row') as HTMLElement | null;
@@ -571,7 +634,8 @@ export class WorldbuilderEditorOverlay {
       const gate = this.activeSystem.locationMeta?.zipGates[0];
       const ent = this.activeSystem.entities[0];
       if (gate && ent && wb) {
-        wb.traverseEntityThroughGate(ent.id, gate.id);
+        const res = wb.traverseEntityThroughGate(ent.id, gate.id);
+        if (res.ok) this.audio.playHookshotChime();
       }
     });
 
@@ -701,6 +765,7 @@ export class WorldbuilderEditorOverlay {
     });
     el.querySelector('#wb-add-ship')?.addEventListener('click', () => addEntity('spacecraft', 'adm_bastion_cruiser', 'Admin Bastion Cruiser'));
     el.querySelector('#wb-add-plat')?.addEventListener('click', () => addEntity('platform', 'orb_defense_bastion', 'Orbital Defense Bastion'));
+    el.querySelector('#wb-add-shard')?.addEventListener('click', () => addEntity('spacecraft', 'char_shardling_archivist', 'Shardling Archivist'));
 
     el.querySelector('#wb-imp-glb')?.addEventListener('change', async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
@@ -892,6 +957,54 @@ export class WorldbuilderEditorOverlay {
     el.querySelector('#wb-cam-mode-btn')?.addEventListener('click', () => {
       const seq = this.activeSystem.sequences[0];
       if (seq && wb) wb.cameraDirector.playSequence(seq);
+    });
+  }
+
+  private renderAtlasModal(): void {
+    const graph = buildSectorGraph(this.store.list());
+    const st = this.ledger.state;
+
+    this.atlasModalEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <strong style="color:#7dd3fc;letter-spacing:0.08em;">SECTOR ATLAS &amp; DESTRUCTION LEDGER</strong>
+        <button id="at-close" type="button" style="background:#111827;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:3px 9px;cursor:pointer;">Esc</button>
+      </div>
+      <svg viewBox="0 0 320 240" width="100%" height="180" style="background:#04060c;border:1px solid #1e293b;border-radius:6px;margin-bottom:10px;">
+        ${graph.edges.map((e) => {
+          const a = graph.nodes.find((n) => n.systemId === e.fromSystemId);
+          const b = graph.nodes.find((n) => n.systemId === e.toSystemId);
+          if (!a || !b) return '';
+          return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${e.severed ? '#ef4444' : '#38bdf8'}" stroke-width="1.5" stroke-dasharray="${e.severed ? '4,4' : ''}" opacity="0.7" />`;
+        }).join('')}
+        ${graph.nodes.map((n) => `
+          <g>
+            <circle cx="${n.x}" cy="${n.y}" r="${n.isCanon ? 10 : 8}" fill="${n.collapsed ? '#000000' : n.isCanon ? '#fbbf24' : '#38bdf8'}" stroke="${n.collapsed ? '#ef4444' : '#e2e8f0'}" stroke-width="1.5" />
+            <text x="${n.x}" y="${n.y + 18}" text-anchor="middle" fill="#cbd5e1" font-size="8" font-family="monospace">${n.name.slice(0, 18)}</text>
+          </g>
+        `).join('')}
+      </svg>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px;text-align:center;">
+        <div style="background:#0b1120;border:1px solid #1e293b;padding:6px;border-radius:4px;"><div style="font-size:16px;font-weight:700;color:#f43f5e;">${st.starsCollapsed}</div><div style="font-size:10px;color:#94a3b8;">Stars Collapsed</div></div>
+        <div style="background:#0b1120;border:1px solid #1e293b;padding:6px;border-radius:4px;"><div style="font-size:16px;font-weight:700;color:#fb923c;">${st.bodiesConsumed}</div><div style="font-size:10px;color:#94a3b8;">Bodies Lost</div></div>
+        <div style="background:#0b1120;border:1px solid #1e293b;padding:6px;border-radius:4px;"><div style="font-size:16px;font-weight:700;color:#fbbf24;">${st.entitiesConsumed}</div><div style="font-size:10px;color:#94a3b8;">Entities Lost</div></div>
+        <div style="background:#0b1120;border:1px solid #1e293b;padding:6px;border-radius:4px;"><div style="font-size:16px;font-weight:700;color:#38bdf8;">${st.gatesSevered}</div><div style="font-size:10px;color:#94a3b8;">Gates Severed</div></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;max-height:140px;overflow-y:auto;margin-bottom:8px;">
+        ${graph.nodes.map((n) => `
+          <button class="at-jump" data-id="${n.systemId}" type="button" style="text-align:left;background:#0b1120;color:#e2e8f0;border:1px solid #1e293b;border-radius:4px;padding:5px 8px;cursor:pointer;">
+            ${n.name} <span style="float:right;font-size:10px;color:${n.collapsed ? '#ef4444' : '#34d399'}">${n.collapsed ? 'SINGULARITY' : `${n.bodyCount}B / ${n.entityCount}E / ${n.gateCount}G`}</span>
+          </button>
+        `).join('')}
+      </div>
+      ${st.log.length > 0 ? `<div style="font-family:monospace;font-size:10px;color:#94a3b8;max-height:70px;overflow-y:auto;">${st.log.join('<br/>')}</div>` : ''}
+    `;
+
+    this.atlasModalEl.querySelector('#at-close')?.addEventListener('click', () => this.setAtlasOpen(false));
+    this.atlasModalEl.querySelectorAll('.at-jump').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.setAtlasOpen(false);
+        this.callbacks.onSelectSystem((b as HTMLElement).dataset.id!);
+      });
     });
   }
 }

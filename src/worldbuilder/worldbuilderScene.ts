@@ -752,6 +752,8 @@ export class WorldbuilderScene {
 
   public clearSystem(): void {
     this.transformControls.detach();
+    this.infallTracks.clear();
+    this.collapseElapsed = 0;
     this.stars.forEach((s) => { this.scene.remove(s.rig.group); s.rig.dispose(); });
     this.stars.clear();
     this.ribbons.forEach((r) => { this.scene.remove(r.group); r.dispose(); });

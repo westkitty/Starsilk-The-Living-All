@@ -2,6 +2,7 @@ import type { PortableScenePackage, StarSystemDefinition } from './types';
 import { validateScenePackage, validateStarSystem } from './starSystemSchema';
 import { createStarSystemFromTemplate, type StarSystemTemplateId } from './starSystemTemplates';
 import { SHOWCASE_LOCATIONS, buildShowcaseLocation } from '../livingAll/locationTemplates';
+import { deleteSystemFromVault, loadAllSystemsFromVault, saveSystemToVault } from '../livingAll/indexedDbVault';
 
 const STORAGE_KEY = 'starsilk.worldbuilder.systems.v1';
 
@@ -16,6 +17,16 @@ export class StarSystemStore {
     for (const sc of SHOWCASE_LOCATIONS) {
       if (!this.systems.some((s) => s.id === sc.id)) {
         this.systems.push(buildShowcaseLocation(sc.id));
+      }
+    }
+    void this.hydrateFromVault();
+  }
+
+  private async hydrateFromVault(): Promise<void> {
+    const vaulted = await loadAllSystemsFromVault();
+    for (const s of vaulted) {
+      if (validateStarSystem(s).valid && !this.systems.some((x) => x.id === s.id)) {
+        this.systems.push(s);
       }
     }
   }
@@ -58,6 +69,7 @@ export class StarSystemStore {
     copy.updatedAt = copy.createdAt;
     this.systems.push(copy);
     this.persist();
+    void saveSystemToVault(copy);
     return copy;
   }
 
@@ -77,6 +89,7 @@ export class StarSystemStore {
     if (idx >= 0) this.systems[idx] = system;
     else this.systems.push(system);
     this.persist();
+    void saveSystemToVault(system);
     return { ok: true };
   }
 
@@ -94,6 +107,7 @@ export class StarSystemStore {
     if (!sys || sys.isCanon) return false;
     this.systems = this.systems.filter((s) => s.id !== id);
     this.persist();
+    void deleteSystemFromVault(id);
     return true;
   }
 
