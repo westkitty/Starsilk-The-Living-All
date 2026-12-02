@@ -15,6 +15,8 @@ import { DrakkenEffectSystem } from './drakkenEffects';
 import { SpacecraftScene } from './spacecraftScene';
 import { DrakkenLanding, type LandingBody } from './drakkenLanding';
 import { Settlements } from './settlements';
+import { LandingFx } from './landingFx';
+import type { LandingEvent } from './drakkenLanding';
 import { createWorldSurfaceMaterial } from '../visual/worldSurface';
 import { getDefaultAssetForStrain } from './drakkenRegistry';
 import { createStarGlowTexture } from './textures';
@@ -128,6 +130,18 @@ function createDetailedRockyTexture(
   return tex;
 }
 
+/** Recent Starsilk ingress points the star's surface responds to. */
+const INGRESS_SLOTS = 8;
+
+/** Dust / spray colour thrown up by a landing on each body. */
+const DUST_COLOR: Partial<Record<SystemBodyId, string>> = {
+  fallenstar_prime: '#b8a58a',
+  donor_gas_giant: '#e8c896',
+  surviving_gas_giant: '#c0d6ee',
+  inner_rocky_world: '#a0704c',
+  outer_cryo_world: '#e8f0f8',
+};
+
 export class SystemScene {
   public readonly group = new THREE.Group();
 
@@ -152,6 +166,8 @@ export class SystemScene {
   private readonly emitterColors = new Map<string, THREE.Color>();
   private readonly campaignResetHooks: (() => void)[] = [];
   private readonly landing = new DrakkenLanding();
+  private readonly landingFx = new LandingFx();
+  private readonly touchdowns: (LandingEvent & { bodyId: SystemBodyId })[] = [];
   private settlements: Settlements | null = null;
   private readonly surfaceMats = new Map<SystemBodyId, THREE.ShaderMaterial>();
   private readonly tmpNull = new THREE.Vector3();
@@ -169,11 +185,14 @@ export class SystemScene {
   constructor() {
     this.group.add(this.effects.group);
     this.group.add(this.spacecraft.group);
+    this.group.add(this.landingFx.group);
 
     // 0. THE UNFALLEN STAR at (0, 0, 0) with GLSL Photospheric Granulation & Convection
     this.starMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
+        // The star answers each Starsilk strand it takes in (xyz = entry direction, w = time).
+        uIngress: { value: Array.from({ length: INGRESS_SLOTS }, () => new THREE.Vector4(0, 1, 0, -1e6)) },
       },
       vertexShader: `
         varying vec3 vNormal;
@@ -189,6 +208,7 @@ export class SystemScene {
       `,
       fragmentShader: `
         uniform float uTime;
+        uniform vec4 uIngress[${INGRESS_SLOTS}];
         varying vec3 vNormal;
         varying vec3 vPos;
         varying vec3 vViewDir;
@@ -224,6 +244,17 @@ export class SystemScene {
           vec3 chromoEdge = vec3(0.95, 0.36, 0.12);
           vec3 col = mix(midPhotosphere, hotCore, smoothstep(0.35, 0.78, gran));
           col = mix(chromoEdge, col, limb);
+          // Starsilk ingress: a cool flare where the strand enters, then a ring spreading outward.
+          vec3 nrm = normalize(vPos);
+          for (int i = 0; i < ${INGRESS_SLOTS}; i++) {
+            float dt = uTime - uIngress[i].w;
+            if (dt < 0.0 || dt > 9.0) continue;
+            float ang = acos(clamp(dot(nrm, uIngress[i].xyz), -1.0, 1.0));
+            float flare = exp(-ang * ang / 0.0035) * exp(-dt * 1.1);
+            float ringR = dt * 0.085;
+            float ring = exp(-pow((ang - ringR) / (0.02 + dt * 0.006), 2.0)) * exp(-dt * 0.55);
+            col += vec3(0.62, 0.9, 1.0) * flare * 1.6 + vec3(1.0, 0.86, 0.62) * ring * 0.55;
+          }
           gl_FragColor = vec4(col * 1.15, 1.0);
         }
       `,
@@ -263,6 +294,11 @@ export class SystemScene {
     this.campaignResetHooks.push(() => {
       this.starsilk.reset();
       this.landing.reset();
+      this.landingFx.reset();
+      this.touchdowns.length = 0;
+      (this.starMat.uniforms.uIngress.value as THREE.Vector4[]).forEach((v) => v.set(0, 1, 0, -1e6));
+      this.ingressGlow = 0;
+      this.lastGlowTime = 0;
       this.settlements?.reset();
       this.lastSimTime = 0;
     });
@@ -517,6 +553,32 @@ export class SystemScene {
     this.raycastTargets.push(this.settlements.colonyMesh);
   }
 
+  private ingressSlot = 0;
+  private ingressGlow = 0;
+  /** The star takes in the dead: each arriving strand flares and ripples on the photosphere. */
+  private recordIngresses(simTime: number): void {
+    const slots = this.starMat.uniforms.uIngress.value as THREE.Vector4[];
+    for (const ing of this.starsilk.consumeIngresses()) {
+      slots[this.ingressSlot].set(ing.dir.x, ing.dir.y, ing.dir.z, ing.time);
+      this.ingressSlot = (this.ingressSlot + 1) % slots.length;
+      this.ingressGlow = Math.min(1.5, this.ingressGlow + 0.35);
+    }
+    // A brief swell of the inner corona for each strand taken in.
+    this.ingressGlow *= Math.exp(-Math.max(0, simTime - this.lastGlowTime) * 0.6);
+    this.lastGlowTime = simTime;
+  }
+  private lastGlowTime = 0;
+
+  /** Drakken touchdowns since the last call (each work site leaves a lasting mark). */
+  public consumeTouchdowns(): (LandingEvent & { bodyId: SystemBodyId })[] {
+    return this.touchdowns.splice(0, this.touchdowns.length);
+  }
+
+  /** A death at an exact place on a world: its Starsilk rises from there into the star. */
+  public emitStarsilkAt(worldPoint: THREE.Vector3, simTime: number): void {
+    this.starsilk.emitAt(worldPoint, simTime, this.starsilkOrigin);
+  }
+
   /** Strike origins (settlements taken out) since the last call, for the event bus. */
   public consumeSettlementStrikes(): THREE.Vector3[] {
     return this.settlements?.consumeStrikes() ?? [];
@@ -648,11 +710,13 @@ export class SystemScene {
     const primeBody = campaign.bodies.fallenstar_prime;
     this.primeSource.position.set(primeBody.position.x, primeBody.position.y, primeBody.position.z);
     this.primeSource.radius = primeBody.radius;
-    this.starsilk.recordPopulation(this.primeSource, 1 - primeBody.biosphereHarvestedRatio, simDt, simTime, this.starsilkOrigin);
+    // Prime's dead are emitted city by city from OrbitalScene (emitStarsilkAt).
     this.starsilk.update(simTime, this.starsilkOrigin);
+    this.recordIngresses(simTime);
     this.updateAtmospheres(campaign);
     const pulse = 1 + Math.sin(simTime * 0.9) * 0.03;
-    this.unfallenStarCoronaInner.scale.set(92 * pulse, 92 * pulse, 1);
+    const swell = 1 + this.ingressGlow * 0.06;
+    this.unfallenStarCoronaInner.scale.set(92 * pulse * swell, 92 * pulse * swell, 1);
     this.unfallenStarCoronaOuter.scale.set(175 * (2 - pulse), 175 * (2 - pulse), 1);
 
     // Donor Gas Giant: atmospheric depletion shader + swirling vortex collar
@@ -766,12 +830,26 @@ export class SystemScene {
       handle.group.position.copy(pose.position);
       handle.group.quaternion.copy(pose.quaternion);
       handle.group.scale.setScalar(pose.scale);
+      this.landingFx.updateShadow(unit.id, this.landing.getContact(unit.id), handle.group.visible);
       handle.update(unit, simTime, dt);
     }
 
     // Update strain-specific interaction effects & Starsilk fleet
     this.effects.update(campaign, this.drakkenHandles, simTime);
     this.spacecraft.update(campaign, simTime);
+
+    // Weight on the ground: dust on touchdown / lift-off; touchdowns leave marks (OrbitalScene).
+    for (const ev of this.landing.consumeEvents()) {
+      const unit = campaign.units.find((u) => u.id === ev.strainId);
+      const bodyId = unit?.targetBodyId;
+      if (!bodyId) continue;
+      this.landingFx.addEvent(ev, DUST_COLOR[bodyId] ?? '#b8a58a');
+      if (ev.kind === 'touchdown') {
+        this.touchdowns.push({ ...ev, bodyId });
+        if (this.touchdowns.length > 32) this.touchdowns.shift();
+      }
+    }
+    this.landingFx.update(simTime);
 
     // Procedural surfaces animate with sim time; the donor's envelope tears as it is stripped.
     this.surfaceMats.forEach((m) => {
@@ -803,6 +881,7 @@ export class SystemScene {
     this.starsilk.dispose();
     this.atmospheres.forEach((a) => a.dispose());
     this.settlements?.dispose();
+    this.landingFx.dispose();
     this.drakkenHandles.forEach((h) => h.dispose());
     this.drakkenHandles.clear();
     this.effects.dispose();
