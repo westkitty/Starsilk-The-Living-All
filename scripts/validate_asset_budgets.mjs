@@ -33,7 +33,7 @@ export const AUTHORED_HERO_TRIANGLES = 90_000;
  * Known debt: strains that currently share geometry with a sibling. Visual Proposal #6
  * (Anatomy From Lore) regenerates them; once this list is empty the check is a hard error.
  */
-export const KNOWN_DUPLICATE_DEBT = new Set(['025_shelfcarver','026_glacierthroat','027_veilcurrent','034_umbrakrael','035_cinderverge','036_singulararch','038_gridsaint','039_spiremolt','040_roadthorn','041_habitarch','042_archivore','053_spinal_loop','054_cradle_exe','055_foldhowl','057_gloryfail']);
+export const KNOWN_DUPLICATE_DEBT = new Set([]); // cleared by Anatomy From Lore (#6)
 export const MAX_ESTIMATED_DRAWS = 40; // 24 pivots + material groups
 export const MAX_ARCHIVE_BYTES = 40 * 1024 * 1024;
 const MAX_PIVOTS = 24;

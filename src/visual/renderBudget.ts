@@ -153,7 +153,7 @@ export function buildClusteredLod(space: THREE.Object3D, cellsAcross = 20): THRE
   space.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || !mesh.visible || Array.isArray(mesh.material)) return;
-    if ((mesh as unknown as THREE.SkinnedMesh).isSkinnedMesh) return;
+    // Skinned bodies contribute their bind pose (correct silhouette at distance).
     rel.multiplyMatrices(inv, mesh.matrixWorld);
     const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
     geo.applyMatrix4(rel);
