@@ -24,6 +24,60 @@ export interface LandingBody {
 export interface LandingPose {
   position: THREE.Vector3;
   quaternion: THREE.Quaternion;
+  /** Uniform scale of the creature (1 in flight, LANDED_SCALE on the ground). */
+  scale: number;
+}
+
+/**
+ * Landed Drakken are drawn smaller than in flight: at flight scale (5-6 units) a creature on
+ * Prime (radius 10) reads as a moon sitting on it rather than something working its surface.
+ */
+export const LANDED_SCALE = 0.4;
+
+/**
+ * Landed size by role (scene units), so the difference in size between strains stays readable:
+ * drones and hounds are small, terraformers large, the Gorevault crucible a titan on the ground.
+ */
+const LANDED_ROLE_SIZE: Record<string, number> = {
+  '007_quarrymind': 1.5,
+  '005_tremorhound': 2.0,
+  '010_atmantid': 2.1,
+  '012_vortenbray': 2.4,
+  '024_currenthalo': 2.4,
+  '001_magma_pleuron': 3.0,
+  '003_fault_tongue': 3.0,
+  '009_cloudmaw': 3.1,
+  '043_harborhex': 3.3,
+  '008_aerokarst': 3.6,
+  '044_gorevault': 4.2,
+};
+
+/** Scale applied to a strain once it has landed (flight scale = 1). */
+export function landedScaleFor(strainId: string, flightSize: number): number {
+  const role = LANDED_ROLE_SIZE[strainId];
+  if (!role || flightSize <= 0) return LANDED_SCALE;
+  return Math.min(0.85, Math.max(0.25, role / flightSize));
+}
+
+/** Where and how firmly a landed creature meets the ground (for shadows, dust and marks). */
+export interface LandingContact {
+  /** 0 = airborne, 1 = standing on the surface (falls during hops). */
+  weight: number;
+  ground: THREE.Vector3;
+  normal: THREE.Vector3;
+  /** Creature size on the ground (scene units). */
+  size: number;
+  site: number;
+}
+
+export interface LandingEvent {
+  kind: 'touchdown' | 'liftoff';
+  strainId: string;
+  ground: THREE.Vector3;
+  normal: THREE.Vector3;
+  size: number;
+  site: number;
+  time: number;
 }
 
 /** Strains that never land (orbital titan, ring anchor). */
@@ -66,7 +120,7 @@ export function surfaceTrack(
   t: number,
   outDir: THREE.Vector3,
   outTangent: THREE.Vector3,
-): { hop: number } {
+): { hop: number; site: number } {
   const { period, offset } = hopSchedule(strainId);
   const u = (t + offset) / period;
   const k = Math.floor(u);
@@ -81,7 +135,7 @@ export function surfaceTrack(
   if (outTangent.lengthSq() < 1e-8) outTangent.set(0, 0, 1).addScaledVector(outDir, -outDir.z);
   if (outTangent.lengthSq() < 1e-8) outTangent.set(1, 0, 0);
   outTangent.normalize();
-  return { hop: h < 1 ? Math.sin(Math.PI * h) : 0 };
+  return { hop: h < 1 ? Math.sin(Math.PI * h) : 0, site: k };
 }
 
 function slerpUnit(a: THREE.Vector3, b: THREE.Vector3, t: number, out: THREE.Vector3): THREE.Vector3 {
@@ -120,10 +174,41 @@ export class DrakkenLanding {
   private readonly basis = new THREE.Matrix4();
   private readonly landedQ = new THREE.Quaternion();
   private readonly landedP = new THREE.Vector3();
+  private readonly contacts = new Map<string, LandingContact>();
+  private readonly events: LandingEvent[] = [];
 
   public reset(): void {
     this.alpha.clear();
     this.smoothQ.clear();
+    this.contacts.clear();
+    this.events.length = 0;
+  }
+
+  public getContact(id: string): LandingContact | null {
+    return this.contacts.get(id) ?? null;
+  }
+
+  /** Touchdowns and lift-offs since the last call. */
+  public consumeEvents(): LandingEvent[] {
+    return this.events.splice(0, this.events.length);
+  }
+
+  private setContact(id: string, weight: number, ground: THREE.Vector3, normal: THREE.Vector3, size: number, site: number, time: number, live: boolean): void {
+    let c = this.contacts.get(id);
+    if (!c) {
+      c = { weight: 0, ground: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), size, site };
+      this.contacts.set(id, c);
+    }
+    const was = c.weight;
+    c.weight = weight;
+    c.ground.copy(ground);
+    c.normal.copy(normal);
+    c.size = size;
+    c.site = site;
+    if (!live) return;
+    if (was < 0.5 && weight >= 0.5) this.events.push({ kind: 'touchdown', strainId: id, ground: ground.clone(), normal: normal.clone(), size, site, time });
+    else if (was >= 0.5 && weight < 0.5) this.events.push({ kind: 'liftoff', strainId: id, ground: ground.clone(), normal: normal.clone(), size, site, time });
+    if (this.events.length > 64) this.events.shift();
   }
 
   /** Landing blend for a unit (0 = on its sim path, 1 = standing on the surface). */
@@ -149,12 +234,17 @@ export class DrakkenLanding {
     if (simDt < 0 || simDt > 2) a = land ? 1 : 0; // seek / restart: snap
     else a = land ? Math.min(1, a + simDt * LAND_RATE) : Math.max(0, a - simDt * LAND_RATE);
     this.alpha.set(strainId, a);
+    pose.scale = 1;
+    const live = simDt >= 0 && simDt <= 2;
     if (a <= 0 || !body) {
       this.smoothQ.delete(strainId);
+      const c = this.contacts.get(strainId);
+      if (c) this.setContact(strainId, 0, c.ground, c.normal, c.size, c.site, simTime, live);
       return;
     }
 
     let hop = 0;
+    let site = 0;
     if (ANCHORED.has(strainId)) {
       this.dir.copy(pose.position).sub(body.center);
       if (this.dir.lengthSq() < 1e-8) this.dir.set(1, 0, 0);
@@ -163,15 +253,20 @@ export class DrakkenLanding {
       if (this.tangent.lengthSq() < 1e-8) this.tangent.set(1, 0, 0);
       this.tangent.normalize();
     } else {
-      hop = surfaceTrack(strainId, simTime, this.dir, this.tangent).hop;
+      const tr = surfaceTrack(strainId, simTime, this.dir, this.tangent);
+      hop = tr.hop;
+      site = tr.site;
       // Ride the body's rotation.
       this.dir.applyAxisAngle(Y_AXIS, body.spin);
       this.tangent.applyAxisAngle(Y_AXIS, body.spin);
     }
 
+    const e = a * a * (3 - 2 * a);
+    const scale = 1 + (landedScaleFor(strainId, creatureSize) - 1) * e;
+    const size = creatureSize * scale;
     // Stand on rock with the belly just above the surface; wade into gas giant cloud decks.
-    const clearance = body.gaseous ? -creatureSize * 0.12 : creatureSize * 0.28;
-    const altitude = body.radius + clearance + hop * (body.radius * 0.22 + creatureSize * 0.6);
+    const clearance = body.gaseous ? -size * 0.12 : size * 0.28;
+    const altitude = body.radius + clearance + hop * (body.radius * 0.22 + size * 0.6);
     this.landedP.copy(body.center).addScaledVector(this.dir, altitude);
 
     this.right.crossVectors(this.dir, this.tangent).normalize();
@@ -187,10 +282,14 @@ export class DrakkenLanding {
       q.slerp(this.landedQ, 1 - Math.exp(-simDt * 2.5));
     }
 
-    const e = a * a * (3 - 2 * a);
     // Touchdown arcs in from above rather than cutting through the crust.
     const approachLift = Math.sin(Math.PI * e) * creatureSize * 0.8;
     pose.position.lerp(this.landedP, e).addScaledVector(this.dir, approachLift * (1 - e));
     pose.quaternion.slerp(q, e);
+    pose.scale = scale;
+
+    // Ground contact: the surface point under the creature, weighted by how firmly it stands.
+    this.right.copy(body.center).addScaledVector(this.dir, body.radius);
+    this.setContact(strainId, e * (1 - Math.min(1, hop * 2.5)), this.right, this.dir, size, site, simTime, live);
   }
 }

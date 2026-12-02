@@ -56,6 +56,7 @@ const FRAG = /* glsl */ `
   uniform float uCity;
   uniform float uBurn;
   uniform float uEmber;
+  uniform float uEvac;
   uniform vec3 uBurnDir;
   varying vec3 vObj;
   varying vec3 vWorldPos;
@@ -298,7 +299,11 @@ const FRAG = /* glsl */ `
         emissive += vec3(1.0, 0.3, 0.06) * ember * 0.7;
         burnedLight = 1.0 - burned;
       }
-      emissive += vec3(1.0, 0.78, 0.42) * cityMask * darkness * uCity * burnedLight * 0.9;
+      // Evacuation alarm: lights pulse in bands sweeping across the settlements, day and night.
+      float band = step(0.5, fract(n.y * 3.0 + n.x * 1.5 - uTime * 1.4));
+      float alarm = mix(1.0, 0.3 + 0.9 * band, uEvac);
+      float vis = mix(darkness, max(darkness, 0.55), uEvac);
+      emissive += mix(vec3(1.0, 0.78, 0.42), vec3(1.0, 0.45, 0.3), uEvac * band) * cityMask * vis * uCity * burnedLight * 0.9 * alarm;
     }
 
     gl_FragColor = vec4(col + emissive, 1.0);
@@ -322,6 +327,7 @@ export function createWorldSurfaceMaterial(opts: WorldSurfaceOptions): THREE.Sha
       uCity: { value: opts.city ?? 0 },
       uBurn: { value: 0 },
       uEmber: { value: 0 },
+      uEvac: { value: 0 },
       uBurnDir: { value: new THREE.Vector3(1, 0, 0) },
     },
     vertexShader: VERT,

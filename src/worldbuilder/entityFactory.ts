@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering } from '../visual/renderBudget';
+import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering, stripContextNodes } from '../visual/renderBudget';
 import { applyMaterialStandard, materialFamilyFor, type EmissiveChannel } from '../visual/materialStandard';
 import { getDraxisEntry, type DraxisSemanticAnimation } from '../draxis/draxisRegistry';
 import { DraxisAnimator } from '../draxis/draxisAnimator';
@@ -157,6 +157,7 @@ export async function loadWorldbuilderEntity(
     if (url) {
       try {
         const gltf: GLTF = await gltfLoader.loadAsync(url);
+        stripContextNodes(gltf.scene);
         const box = new THREE.Box3().setFromObject(gltf.scene);
         const size = new THREE.Vector3();
         box.getSize(size);

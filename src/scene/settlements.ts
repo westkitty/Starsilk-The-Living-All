@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { StellarLightRig } from '../visual/lightRig';
 import { createWorldSurfaceMaterial } from '../visual/worldSurface';
 import { getSoftGlowTexture } from '../visual/renderBudget';
-import { OrbitalTraffic, lanesForBody } from '../visual/scaleAndDepth';
+import { OrbitalTraffic, createLinerGeometry, lanesForBody } from '../visual/scaleAndDepth';
 import { hash01 } from '../visual/fx';
 import type { DeathSource, StarsilkFlow } from '../livingAll/starsilkRibbon';
 
@@ -149,6 +149,143 @@ class StrikeFx {
   }
 }
 
+/** The colony sees Nullthorn coming: evacuation begins this long before the strike. */
+export const EVAC_LEAD = 16;
+export const EVAC_SHIPS = 7;
+/** The first ships out escape; the later ones are caught in the strike. */
+export const EVAC_ESCAPE = 3;
+
+export interface EvacShip {
+  launch: number; // phase (s relative to the strike)
+  escapes: boolean;
+  /** Phase at which a caught ship is destroyed. */
+  caught: number;
+}
+
+/** Deterministic evacuation schedule. */
+export function evacuationPlan(): EvacShip[] {
+  return Array.from({ length: EVAC_SHIPS }, (_, i) => ({
+    launch: -EVAC_LEAD + 1 + i * 1.9 + hash01(i * 17 + 3) * 0.8,
+    escapes: i < EVAC_ESCAPE,
+    caught: 0.35 + hash01(i * 29 + 1) * 1.4,
+  }));
+}
+
+/** Evacuation light pattern strength on the colony (0 = normal, 1 = full alarm). */
+export function evacAlarm(phase: number): number {
+  if (phase < -EVAC_LEAD || phase >= 0) return 0;
+  return Math.min(1, (phase + EVAC_LEAD) / 2);
+}
+
+/** Ships fleeing Kessaly Reach as Nullthorn closes in. */
+class Evacuation {
+  public readonly group = new THREE.Group();
+  private readonly hulls: THREE.InstancedMesh;
+  private readonly plumes: THREE.Points;
+  private readonly plumePos = new Float32Array(EVAC_SHIPS * 3);
+  private readonly blasts: THREE.Points;
+  private readonly blastPos = new Float32Array(EVAC_SHIPS * 3);
+  private readonly blastAlpha = new Float32Array(EVAC_SHIPS);
+  private readonly plan = evacuationPlan();
+  private readonly dirs: THREE.Vector3[] = [];
+  private readonly dummy = new THREE.Object3D();
+  private readonly p = new THREE.Vector3();
+  private readonly ahead = new THREE.Vector3();
+
+  constructor() {
+    this.group.name = 'KESSALY_EVACUATION';
+    this.hulls = new THREE.InstancedMesh(
+      createLinerGeometry(),
+      new THREE.MeshStandardMaterial({ color: 0xd6dde8, roughness: 0.4, metalness: 0.6, emissive: 0x1a2a40, emissiveIntensity: 0.5 }),
+      EVAC_SHIPS,
+    );
+    this.hulls.frustumCulled = false;
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.BufferAttribute(this.plumePos, 3));
+    this.plumes = new THREE.Points(
+      pg,
+      new THREE.PointsMaterial({ map: getSoftGlowTexture(), color: 0x7fd8ff, size: 0.9, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    this.plumes.frustumCulled = false;
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.BufferAttribute(this.blastPos, 3));
+    this.blasts = new THREE.Points(
+      bg,
+      new THREE.PointsMaterial({ map: getSoftGlowTexture(), color: 0xffb070, size: 2.4, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    this.blasts.frustumCulled = false;
+    for (let i = 0; i < EVAC_SHIPS; i++) {
+      const a = hash01(i * 41 + 9) * Math.PI * 2;
+      const y = (hash01(i * 53 + 2) - 0.5) * 0.9;
+      this.dirs.push(new THREE.Vector3(Math.cos(a), y, Math.sin(a)).normalize());
+    }
+    this.group.add(this.hulls, this.plumes, this.blasts);
+    this.group.visible = false;
+  }
+
+  /** Ship position `tau` seconds after launch from `origin` along heading `dir`. */
+  private at(origin: THREE.Vector3, dir: THREE.Vector3, tau: number, radius: number, out: THREE.Vector3): THREE.Vector3 {
+    const d = radius * 1.1 + 0.5 * tau + 0.45 * tau * tau;
+    return out.copy(origin).addScaledVector(dir, d).addScaledVector(dir.clone().cross(new THREE.Vector3(0, 1, 0)), Math.sin(tau * 0.4) * 0.6);
+  }
+
+  public update(phase: number, moonAt: (phase: number, out: THREE.Vector3) => THREE.Vector3, radius: number): void {
+    let any = false;
+    let blastMax = 0;
+    const origin = new THREE.Vector3();
+    this.plan.forEach((ship, i) => {
+      const tau = phase - ship.launch;
+      const destroyed = !ship.escapes && phase >= ship.caught;
+      const gone = tau < 0 || tau > 40 || destroyed;
+      moonAt(ship.launch, origin);
+      if (!gone) {
+        any = true;
+        this.at(origin, this.dirs[i], tau, radius, this.p);
+        this.at(origin, this.dirs[i], tau + 0.05, radius, this.ahead);
+        this.dummy.position.copy(this.p);
+        this.dummy.lookAt(this.ahead);
+        this.dummy.scale.setScalar(tau < 1 ? 0.45 * tau : 0.45);
+        this.dummy.updateMatrix();
+        this.hulls.setMatrixAt(i, this.dummy.matrix);
+        this.ahead.sub(this.p).normalize();
+        this.plumePos[i * 3] = this.p.x - this.ahead.x * 0.3;
+        this.plumePos[i * 3 + 1] = this.p.y - this.ahead.y * 0.3;
+        this.plumePos[i * 3 + 2] = this.p.z - this.ahead.z * 0.3;
+      } else {
+        this.dummy.scale.setScalar(0);
+        this.dummy.updateMatrix();
+        this.hulls.setMatrixAt(i, this.dummy.matrix);
+        this.plumePos[i * 3] = 1e9;
+      }
+      // A caught ship dies in a small flash where it was.
+      const since = phase - ship.caught;
+      if (!ship.escapes && since >= 0 && since < 3 && ship.caught > ship.launch) {
+        this.at(origin, this.dirs[i], ship.caught - ship.launch, radius, this.p);
+        this.blastPos.set([this.p.x, this.p.y, this.p.z], i * 3);
+        this.blastAlpha[i] = Math.exp(-since * 1.6);
+        blastMax = Math.max(blastMax, this.blastAlpha[i]);
+        any = true;
+      } else {
+        this.blastPos.set([1e9, 0, 0], i * 3);
+      }
+    });
+    this.group.visible = any;
+    this.hulls.instanceMatrix.needsUpdate = true;
+    this.plumes.geometry.getAttribute('position').needsUpdate = true;
+    this.blasts.geometry.getAttribute('position').needsUpdate = true;
+    (this.blasts.material as THREE.PointsMaterial).opacity = blastMax;
+  }
+
+  public dispose(): void {
+    this.hulls.geometry.dispose();
+    (this.hulls.material as THREE.Material).dispose();
+    this.plumes.geometry.dispose();
+    (this.plumes.material as THREE.Material).dispose();
+    this.blasts.geometry.dispose();
+    (this.blasts.material as THREE.Material).dispose();
+  }
+}
+
 export interface SettlementInputs {
   simTime: number;
   cryoCenter: THREE.Vector3;
@@ -167,6 +304,8 @@ export class Settlements {
   private readonly colonyMat: THREE.ShaderMaterial;
   private rockyMat: THREE.ShaderMaterial | null = null;
   private readonly traffic = new OrbitalTraffic(6, 0.32);
+  private readonly evacuation = new Evacuation();
+  private cryoRef = new THREE.Vector3();
   private readonly colonyFx = new StrikeFx(9001, 0xffe2b0);
   private readonly rockyFx = new StrikeFx(7001, 0xffc890);
   private readonly colonySource: DeathSource = { id: 'kessaly_reach', position: new THREE.Vector3(), radius: 2.4 };
@@ -189,7 +328,7 @@ export class Settlements {
     this.colonyMesh = new THREE.Mesh(new THREE.SphereGeometry(this.colonyRadius, 48, 32), this.colonyMat);
     this.colonyMesh.name = 'KESSALY_REACH_COLONY_MOON';
     this.colonyMesh.userData = { kind: 'body', bodyId: 'outer_cryo_world' };
-    this.group.add(this.colonyMesh, this.traffic.group, this.colonyFx.group, this.rockyFx.group);
+    this.group.add(this.colonyMesh, this.traffic.group, this.evacuation.group, this.colonyFx.group, this.rockyFx.group);
   }
 
   /** The inner rocky world's surface material carries the Thessar outposts. */
@@ -233,11 +372,19 @@ export class Settlements {
     cu.uBurn.value = c.burn;
     cu.uEmber.value = c.ember;
     cu.uScar.value = c.burn * 0.8;
-    this.traffic.group.visible = cPhase < 0.4;
+    cu.uEvac.value = evacAlarm(cPhase);
+    // Routine traffic until the alarm; then the ships run.
+    this.traffic.group.visible = cPhase < -EVAC_LEAD;
     if (this.traffic.group.visible) {
       this.traffic.setLanes(lanesForBody(moonPos, this.colonyRadius, 417, 4));
       this.traffic.update(t);
     }
+    this.cryoRef.copy(i.cryoCenter);
+    this.evacuation.update(
+      cPhase,
+      (ph, out) => this.colonyPosition(COLONY_STRIKE_T + ph, this.cryoRef, out),
+      this.colonyRadius,
+    );
     this.colonyFx.update(cPhase, c, i.nullthorn, moonPos, this.colonyRadius);
     if (prev < COLONY_STRIKE_T && t >= COLONY_STRIKE_T && t - prev < 2) this.strikes.push(moonPos.clone());
     if (!this.colonyBurst && cPhase >= 0.8) {
@@ -270,6 +417,7 @@ export class Settlements {
     this.colonyMesh.geometry.dispose();
     this.colonyMat.dispose();
     this.traffic.dispose();
+    this.evacuation.dispose();
     this.colonyFx.dispose();
     this.rockyFx.dispose();
   }

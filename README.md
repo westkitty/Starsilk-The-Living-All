@@ -102,7 +102,8 @@ All three viewers share one visual architecture in `src/visual/` (details and ev
 - **Starsilk**: braided azure barcode ribbons that drift lazily into the nearest star and are
   consumed at the photosphere (reference-matched). Starsilk is **born from death**: strands leave a
   world only as its people die (a trickle while they live, a surge while they are harvested, none
-  once no one is left).
+  once no one is left). Each strand rises from the very city that just went dark, and the star
+  answers every strand it takes in with a flare and a ripple across the photosphere.
 - **Shared light**: one stellar light rig (multi-star, analytic eclipses, local emitters,
   star-built reflections) and a four-family material standard; DRAXIS defaults to *In-situ*.
 - **Atmospheres**: single scattering lit by the real stars; dark night limbs, backlit halos;
@@ -116,10 +117,17 @@ All three viewers share one visual architecture in `src/visual/` (details and ev
   beams carry packets and light what they hit.
 - **Landing**: working Drakken settle onto the worlds they change (Aerokarst wades into the donor
   giant's cloud deck), ride the body's rotation and hop between work sites; orbital strains stay aloft.
+  On the ground they are sized by role (drones small, terraformers large, Gorevault a titan), cast a
+  contact shadow, raise dust on touchdown and lift-off, and every work site keeps the mark of the
+  strain that worked it.
+- **Prime's cities**: real places drawn as night-side sprawl that go dark one by one as the harvest
+  spreads from the Gorevault caldera; five shelters far from it never go dark (the ~0.5% who survive).
 - **Worlds**: procedural, rig-lit surfaces for every other body (banded gas giants with storms,
   cratered rock with fractures, cracked ice); the donor's envelope tears as it is stripped.
 - **Settlements taken out**: the Kessaly Reach colony moon and the Thessar outposts on the inner
   rocky world are destroyed outright by Nullthorn (lance, flash, firestorm, debris, a Starsilk burst).
+  Kessaly Reach sees it coming: alarm lights sweep the colony and seven ships flee; the first three
+  make it out.
 - **Creatures**: one motion core (blending, size-aware cadence, banking, springs, contact IK);
   39 template Drakken rebuilt from their registry anatomy as unique skinned models.
 - **Gravity and scale**: screen-space lensing, liner scale witnesses, orbital traffic, and a

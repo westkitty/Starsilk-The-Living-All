@@ -431,6 +431,15 @@ interface LiveStrand {
   mesh: StrandMesh;
   emitTime: number;
   lifetime: number;
+  /** Sim time at which the strand's head reaches the photosphere. */
+  ingressTime: number;
+  ingressed: boolean;
+}
+
+/** A strand's head entering its star: unit direction from the star centre, and when. */
+export interface StarsilkIngress {
+  dir: THREE.Vector3;
+  time: number;
 }
 
 export const STARSILK_FLOW = {
@@ -495,6 +504,7 @@ export class StarsilkFlow {
   private accumulators = new Map<string, number>();
   private lastPopulation = new Map<string, number>();
   private emitted = 0;
+  private readonly ingresses: StarsilkIngress[] = [];
 
   constructor(private readonly starRadius: number, private readonly seed = 1) {
     this.group.name = 'STARSILK_DEATH_FLOW';
@@ -544,10 +554,31 @@ export class StarsilkFlow {
     const toStar = starCenter.clone().sub(source.position).normalize();
     surf.lerp(toStar, 0.55).normalize();
     const origin = source.position.clone().addScaledVector(surf, source.radius * 1.02).sub(starCenter);
-    const spec = createEmittedSpec(this.starRadius, origin, this.seed * 13 + n, time);
+    this.spawn(origin, n, time);
+  }
+
+  /**
+   * A death at an exact place: the strand rises from `worldPoint` (e.g. the city that just went
+   * dark) and drifts into the star. Returns false if the flow is saturated.
+   */
+  public emitAt(worldPoint: THREE.Vector3, time: number, starCenter: THREE.Vector3, headroom = 0): boolean {
+    if (this.live.length >= STARSILK_FLOW.maxLive + headroom) return false;
+    const n = this.emitted++;
+    this.spawn(worldPoint.clone().sub(starCenter), n, time);
+    return true;
+  }
+
+  private spawn(originRel: THREE.Vector3, n: number, time: number): void {
+    const spec = createEmittedSpec(this.starRadius, originRel, this.seed * 13 + n, time);
     const mesh = buildStrandMesh(spec, this.material);
     this.group.add(mesh.mesh);
-    this.live.push({ spec, mesh, emitTime: time, lifetime: strandLifetime(spec) });
+    const ingressTime = time + (spec.spawnRadius - spec.innerRadius) / spec.speed;
+    this.live.push({ spec, mesh, emitTime: time, lifetime: strandLifetime(spec), ingressTime, ingressed: false });
+  }
+
+  /** Strand heads that entered the star since the last call (the star answers each one). */
+  public consumeIngresses(): StarsilkIngress[] {
+    return this.ingresses.splice(0, this.ingresses.length);
   }
 
   public update(time: number, starCenter: THREE.Vector3): void {
@@ -558,6 +589,15 @@ export class StarsilkFlow {
         this.group.remove(s.mesh.mesh);
         s.mesh.mesh.geometry.dispose();
         continue;
+      }
+      if (!s.ingressed && time >= s.ingressTime) {
+        s.ingressed = true;
+        const p = new THREE.Vector3();
+        strandPoint(s.spec, 0, s.ingressTime, p);
+        if (p.lengthSq() > 1e-8 && time - s.ingressTime < 10) {
+          this.ingresses.push({ dir: p.normalize(), time: s.ingressTime });
+          if (this.ingresses.length > 32) this.ingresses.shift(); // nobody listening: keep it bounded
+        }
       }
       updateStrandMesh(s.spec, s.mesh, time);
       keep.push(s);
@@ -576,6 +616,7 @@ export class StarsilkFlow {
       s.mesh.mesh.geometry.dispose();
     });
     this.live = [];
+    this.ingresses.length = 0;
     this.accumulators.clear();
     this.lastPopulation.clear();
     this.emitted = 0;

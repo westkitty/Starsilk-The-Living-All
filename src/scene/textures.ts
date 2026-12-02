@@ -18,6 +18,8 @@ export interface PlanetTextureSet {
   cloudNormalMap: THREE.CanvasTexture;
   cirrusMap: THREE.CanvasTexture;
   cityLightsMap: THREE.CanvasTexture;
+  /** City hub sites (canvas pixel coordinates), one per occupied bin: for per-city rendering. */
+  citySites: CitySite[];
 }
 
 export interface MoonTextureSet {
@@ -274,6 +276,15 @@ export function createRingTextures(): RingTextureSet {
   return { albedoMap, roughnessMap, bumpMap, normalMap, sectionMap };
 }
 
+export interface CitySite {
+  x: number;
+  y: number;
+  density: number;
+  coastal: boolean;
+}
+
+const CITY_BIN = 18;
+
 export function createPlanetTextures(): PlanetTextureSet {
   const w = 2048;
   const h = 1024;
@@ -294,6 +305,7 @@ export function createPlanetTextures(): PlanetTextureSet {
   const cirImg = cirCtx.createImageData(w, h);
   const ctyImg = ctyCtx.createImageData(w, h);
 
+  const cityBins = new Map<number, CitySite>();
   // 4 explicit spiraling cyclonic hurricanes/typhoons
   const cyclones = [
     { u: 0.18, v: 0.36, r: 0.085, spin: 1 },
@@ -479,6 +491,11 @@ export function createPlanetTextures(): PlanetTextureSet {
         const coastalBonus = elev < 0.53 ? 0.08 : 0.0;
         const density = cluster + coastalBonus;
 
+        if (density > 0.62) {
+          const key = Math.floor(y / CITY_BIN) * 1000 + Math.floor(x / CITY_BIN);
+          const prev = cityBins.get(key);
+          if (!prev || density > prev.density) cityBins.set(key, { x, y, density, coastal: elev < 0.53 });
+        }
         if (density > 0.62 && fineNode > 0.52) {
           // Bright amber/gold city hub
           const intensity = Math.min(1, (density - 0.62) * 3.4 + 0.35);
@@ -545,6 +562,7 @@ export function createPlanetTextures(): PlanetTextureSet {
     cloudNormalMap,
     cirrusMap,
     cityLightsMap,
+    citySites: [...cityBins.values()].sort((a, b) => a.y * w + a.x - (b.y * w + b.x)),
   };
 }
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering } from '../visual/renderBudget';
+import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering, stripContextNodes } from '../visual/renderBudget';
 import type { EmissiveChannel } from '../visual/materialStandard';
 import { getDraxisEntry } from '../draxis/draxisRegistry';
 
@@ -740,6 +740,7 @@ function attachRegistryRuntime(
         }
 
         const model = gltf.scene;
+        stripContextNodes(model);
         const box = new THREE.Box3().setFromObject(model);
         const size = new THREE.Vector3();
         box.getSize(size);

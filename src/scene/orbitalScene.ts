@@ -11,6 +11,7 @@ import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js
 import { createCinematicGradePass } from './cinematicGradePass';
 import { PLANET_RADIUS, RING_RADIUS, SEGMENT_COUNT } from '../sim/types';
 import { StellarLightRig } from '../visual/lightRig';
+import { PrimeCityLights, buildPrimeCities } from './primeCities';
 import { getSoftGlowTexture } from '../visual/renderBudget';
 import { PlanetaryMemory, createMemoryUniforms, injectPlanetaryMemory, memoryKindForEffect } from '../visual/planetaryMemory';
 import { createScatteringAtmosphere, setAtmosphereQuality, type ScatteringAtmosphere } from '../visual/atmosphere';
@@ -51,6 +52,8 @@ export class OrbitalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
   public readonly lightRig = new StellarLightRig();
+  private primeCities!: PrimeCityLights;
+  private lastCityTime = 0;
   private readonly lensingPass = createLensingPass();
   private primeAtmosphere!: ScatteringAtmosphere;
   /** Planetary Memory: Fallenstar Prime records where and how it was worked. */
@@ -349,7 +352,9 @@ export class OrbitalScene {
       depthWrite: false,
     });
     const primeScarMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(PLANET_RADIUS + 0.018, 3), this.primeScarMat);
-    this.planetGroup.add(primeScarMesh);
+    // (The wireframe scar shell drew red asterisks at its vertices; fractures now live in
+    // Planetary Memory on the surface itself.)
+    void primeScarMesh;
 
     // Night-side extinguishing city lights shell
     const cityGeo = new THREE.SphereGeometry(PLANET_RADIUS + 0.025, 64, 48);
@@ -390,7 +395,11 @@ export class OrbitalScene {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.planetGroup.add(new THREE.Mesh(cityGeo, this.cityLightsMat));
+    void cityGeo;
+    // Prime's cities as real places: sprawl decals that go dark one by one (see primeCities.ts).
+    const caldera = new THREE.Vector3(Math.cos(-0.14), 0, Math.sin(-0.14));
+    this.primeCities = new PrimeCityLights(buildPrimeCities(planetTextures.citySites, 2048, 1024, caldera), PLANET_RADIUS);
+    this.planetGroup.add(this.primeCities.mesh);
 
     // Cloud drop-shadow layer underneath the storm deck
     const cloudShadowGeo = new THREE.SphereGeometry(PLANET_RADIUS + 0.035, 48, 36);
@@ -902,6 +911,15 @@ export class OrbitalScene {
         this.primeMemory.deposit(lat, lon, kind, dt * 0.05, kind === 'fracture' ? 0.3 : 0.45);
       }
     }
+    // Each work site keeps the mark of the strain that worked it (lava vent, crater, drained basin…).
+    for (const td of this.systemScene.consumeTouchdowns()) {
+      if (td.bodyId !== 'fallenstar_prime') continue;
+      const local = this.planetMesh.worldToLocal(td.ground.clone());
+      if (local.lengthSq() < 1e-6) continue;
+      const { lat, lon } = PlanetaryMemory.toLatLon(local);
+      const kind = memoryKindForEffect(getDraxisEntry(td.strainId)?.effectProfile?.kind);
+      this.primeMemory.deposit(lat, lon, kind, 0.85, 0.12 + td.size * 0.035);
+    }
     this.primeMemory.bake(engine.timeElapsed);
   }
 
@@ -984,6 +1002,8 @@ export class OrbitalScene {
     this.events.reset();
     this.lastActiveGroup = null;
     this.lastAnchored = false;
+    this.primeCities.reset();
+    this.lastCityTime = 0;
     this.systemScene.resetCampaignVisuals();
   }
 
@@ -1108,6 +1128,17 @@ export class OrbitalScene {
     // Night-side city lights extinguish progressively as Gorevault harvests ~99.5% of Prime's biosphere (~0.5% surviving)
     const primeBody = engine.campaign.bodies.fallenstar_prime;
     this.cityLightsMat.uniforms.uSurvivalRatio.value = Math.max(0.005, Math.min(1, 1.0 - primeBody.biosphereHarvestedRatio));
+    {
+      // Cities go dark one by one; each death's Starsilk rises from that city.
+      const t = engine.timeElapsed;
+      const simDt = t - this.lastCityTime;
+      this.lastCityTime = t;
+      this.planetGroup.updateMatrixWorld(true);
+      this.primeCities.update(1 - primeBody.biosphereHarvestedRatio, t, simDt, this.tmpSunDir, (dir) => {
+        const world = this.planetMesh.localToWorld(dir.clone().multiplyScalar(PLANET_RADIUS + 0.05));
+        this.systemScene.emitStarsilkAt(world, t);
+      });
+    }
     this.primeScarMat.opacity = primeBody.tectonicScarring * 0.22;
 
     this.systemScene.update(engine.campaign, engine.timeElapsed, realDeltaSeconds, engine.planetRotationAngle);
@@ -1207,7 +1238,8 @@ export class OrbitalScene {
           const tangent = new THREE.Vector3(0, 1, 0).cross(n);
           if (tangent.lengthSq() < 1e-6) tangent.set(1, 0, 0);
           tangent.normalize();
-          const d = Math.max(9.0, trackedRadius * 3.4);
+          // Landed Drakken are drawn at LANDED_SCALE, so frame them closer.
+          const d = Math.max(5.0, trackedRadius * 1.6);
           this.desiredPos.copy(hp).addScaledVector(n, d * 0.8).addScaledVector(tangent, d * 0.55);
         }
       }

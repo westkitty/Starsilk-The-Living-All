@@ -242,6 +242,25 @@ export function dominantEmissive(root: THREE.Object3D): THREE.Color {
 
 let glowTexture: THREE.Texture | null = null;
 /** Shared soft radial sprite (also used by the particle language). */
+/**
+ * Remove authoring context (nodes named CONTEXT_*, e.g. Cloudmaw's 6 km CONTEXT_LANDSCAPE ground
+ * plane) so it is neither drawn nor counted when the model is sized.
+ */
+export function stripContextNodes(root: THREE.Object3D): number {
+  const doomed: THREE.Object3D[] = [];
+  root.traverse((o) => {
+    if (o.name.startsWith('CONTEXT_')) doomed.push(o);
+  });
+  for (const o of doomed) {
+    o.parent?.remove(o);
+    o.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (m.isMesh) m.geometry.dispose();
+    });
+  }
+  return doomed.length;
+}
+
 export function getSoftGlowTexture(): THREE.Texture {
   if (glowTexture) return glowTexture;
   const size = 64;

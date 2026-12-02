@@ -86,6 +86,10 @@ Each step was committed and pushed separately (see `git log`).
   black block over ~70% of the screen (pre-existing); fixed by the finite guard pass.
 - The collapse camera shake random-walked the camera (white noise added every frame).
 - The black-hole polar jet, seen end-on, rendered as a filled blue disc over the black horizon.
+- Prime's old city-light texture broke into square texel blocks up close, and the wireframe scar
+  shell drew red asterisks at its vertices; both replaced (per-city sprawl decals, memory fractures).
+- Cloudmaw's GLB carries a 6 km `CONTEXT_LANDSCAPE` ground plane that showed as a dark square once
+  it landed; `CONTEXT_*` nodes are now stripped at load (canon and Worldbuilder).
 - The Blood Ring segment highlight floated above the ring as an opaque pink sector.
 - Reversed-edge GLSL `smoothstep` calls (undefined behaviour per spec) rewritten everywhere.
 
@@ -102,4 +106,8 @@ See `docs/THE_LIVING_ALL_VISUAL_BIBLE.md §1`. Implementation: `src/livingAll/st
 | Drakken landing (surface sites, hops, body rotation, smooth touchdown/lift-off; sim untouched) | `src/scene/drakkenLanding.ts` | `tests/drakkenLanding.test.ts` (on-surface altitude, up = surface normal, rides spin, no teleports, deterministic sites) |
 | Procedural world surfaces (gas / rocky / ice / colony) lit by the shared rig | `src/visual/worldSurface.ts` | `perf:canon` Balanced PASS (max 249 draws) |
 | Settlements taken out (Kessaly Reach colony moon t=117.5, Thessar outposts t=103.5) | `src/scene/settlements.ts` | `tests/settlements.test.ts` (lights out, monotonic, one Starsilk burst, replay on restart) |
+| Prime's cities die one by one; Starsilk rises from each; five shelters survive | `src/scene/primeCities.ts` | `tests/primeCities.test.ts` (UV parity, death order from the caldera, shelters never die, strands from exact cities, none once only shelters remain) |
+| The star answers each strand (ingress flare + photosphere ripple, corona swell) | `StarsilkFlow.consumeIngresses`, `systemScene.ts` star shader | `tests/primeCities.test.ts` (one ingress per strand, at the photosphere) |
+| Landed size by role, contact shadows (one instanced draw), touchdown/lift-off dust, work-site marks in Planetary Memory | `drakkenLanding.ts`, `landingFx.ts`, `orbitalScene.ts` | `tests/drakkenLanding.test.ts`; `perf:canon` Balanced PASS (max 246 draws) |
+| Kessaly Reach evacuation (alarm pattern, 7 ships, 3 escape) | `settlements.ts` | `tests/primeCities.test.ts` |
 | Free navigation around moving bodies, zoom-to-cursor, double-click focus | `src/scene/orbitalScene.ts`, `src/worldbuilder/worldbuilderScene.ts` | browser runs |
