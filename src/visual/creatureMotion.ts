@@ -328,3 +328,51 @@ export function localBoundingRadius(root: THREE.Object3D): number {
   root.updateMatrixWorld(true);
   return Number.isFinite(sphere.radius) && sphere.radius > 0 ? sphere.radius : 1;
 }
+
+/**
+ * Cyclic Coordinate Descent IK over any chain of Object3Ds (bones or rigid pivots).
+ * Rotates each joint, tip-to-root, to bring `effector` toward `target` (world space).
+ * `weight` (0..1) blends the correction so contact can ease in/out with the envelope.
+ * Returns the remaining effector→target distance.
+ */
+export function solveCcdChain(
+  chain: THREE.Object3D[],
+  effector: THREE.Object3D,
+  target: THREE.Vector3,
+  opts: { iterations?: number; weight?: number; maxAnglePerJoint?: number } = {},
+): number {
+  const iterations = opts.iterations ?? 6;
+  const weight = THREE.MathUtils.clamp(opts.weight ?? 1, 0, 1);
+  const maxAngle = opts.maxAnglePerJoint ?? 0.35;
+  const jointPos = new THREE.Vector3();
+  const effPos = new THREE.Vector3();
+  const toEff = new THREE.Vector3();
+  const toTarget = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const parentQ = new THREE.Quaternion();
+  for (let it = 0; it < iterations; it++) {
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const joint = chain[i];
+      joint.updateMatrixWorld(true);
+      joint.getWorldPosition(jointPos);
+      effector.getWorldPosition(effPos);
+      toEff.subVectors(effPos, jointPos);
+      toTarget.subVectors(target, jointPos);
+      if (toEff.lengthSq() < 1e-10 || toTarget.lengthSq() < 1e-10) continue;
+      toEff.normalize();
+      toTarget.normalize();
+      const angle = Math.min(maxAngle, Math.acos(THREE.MathUtils.clamp(toEff.dot(toTarget), -1, 1))) * weight;
+      if (angle < 1e-5) continue;
+      const axisWorld = new THREE.Vector3().crossVectors(toEff, toTarget);
+      if (axisWorld.lengthSq() < 1e-12) continue;
+      axisWorld.normalize();
+      // Express the world-space axis in the joint's parent frame, then rotate the joint.
+      (joint.parent ?? joint).getWorldQuaternion(parentQ);
+      const axisLocal = axisWorld.applyQuaternion(parentQ.invert());
+      q.setFromAxisAngle(axisLocal, angle);
+      joint.quaternion.premultiply(q);
+    }
+  }
+  effector.updateMatrixWorld(true);
+  return effector.getWorldPosition(effPos).distanceTo(target);
+}

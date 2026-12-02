@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { collectArticulationNodes } from '../visual/renderBudget';
 import { updateEmissiveActivity, type EmissiveChannel } from '../visual/materialStandard';
 import { getActiveEnvironmentField } from '../visual/environmentField';
-import { CreatureMotion, cadenceForSize, localBoundingRadius, type MotionProfile, type MotionSemantic } from '../visual/creatureMotion';
+import { CreatureMotion, solveCcdChain, cadenceForSize, localBoundingRadius, type MotionProfile, type MotionSemantic } from '../visual/creatureMotion';
 import type { DraxisAnimationProfile, DraxisSemanticAnimation } from './draxisRegistry';
 import {
   ALL_SEMANTIC_STATES,
@@ -91,6 +91,18 @@ export class DraxisAnimator implements EntityAnimatorHandle {
   }
 
   /** Size-aware cadence: large creatures move with titanic slowness (∝ 1/√size). */
+  private contactTarget: THREE.Vector3 | null = null;
+  private contactWeight = 0;
+
+  /**
+   * Contact IK: while interacting, a skinned creature's spine reaches its head toward the
+   * surface contact point (eased by `weight`). Pass null to release.
+   */
+  public setContactTarget(target: THREE.Vector3 | null, weight = 1): void {
+    this.contactTarget = target ? target.clone() : null;
+    this.contactWeight = weight;
+  }
+
   public setCanonicalScale(meters: number | undefined): void {
     this.canonicalMeters = meters;
     this.motion.cadence = cadenceForSize(meters);
@@ -392,6 +404,15 @@ export class DraxisAnimator implements EntityAnimatorHandle {
       articulate: articulateChildren,
       childDamp,
     });
+    if (this.contactTarget && this.contactWeight > 0.01 && articulateChildren) {
+      const bones = this.childNodes.map((c) => c.node).filter((n) => (n as THREE.Bone).isBone);
+      if (bones.length >= 3) {
+        // Spine bones descend from the head (root). The forward joints rotate so the
+        // mid-body bone presses onto the contact point: the body arcs down to the surface.
+        const k = Math.min(4, bones.length - 1);
+        solveCcdChain(bones.slice(0, k), bones[k], this.contactTarget, { weight: this.contactWeight * 0.6, iterations: 4 });
+      }
+    }
   }
 
   public dispose(): void {

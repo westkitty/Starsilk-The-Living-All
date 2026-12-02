@@ -1180,9 +1180,12 @@ class DraxisLabApp {
       this.primaryAnimator.update(dt);
       this.envSystem.field.setTime(this.simClock);
       const contact = this.selectedEntry.sockets.contact;
-      this.envSystem.setContactPoint(
-        contact ? this.primaryModelRoot.localToWorld(new THREE.Vector3(...contact.position)) : null,
-      );
+      const contactWorld = contact ? this.primaryModelRoot.localToWorld(new THREE.Vector3(...contact.position)) : null;
+      this.envSystem.setContactPoint(contactWorld);
+      // Contact IK: during environment interactions the body reaches down to the surface.
+      const sem = this.primaryAnimator.state.semantic;
+      const reach = this.mode === 'environment' && contactWorld ? (sem === 'action' ? 1 : sem === 'prepare' ? 0.5 : 0) : 0;
+      this.primaryAnimator.setContactTarget(reach > 0 && contactWorld ? contactWorld.clone().add(new THREE.Vector3(0, -0.6, 0)) : null, reach);
       this.primaryEffects.update(dt, this.simClock, this.primaryAnimator.state.semantic, this.primaryModelRoot, this.primaryModelRoot.scale.x);
       if (this.mode === 'environment') {
         this.envSystem.update(dt, this.selectedEntry);

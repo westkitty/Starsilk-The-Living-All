@@ -125,3 +125,25 @@ describe('One Body, One Motion (Visual Proposal #7)', () => {
     expect(pose(x.r.root, x.r.children).map((v) => v.toFixed(6))).toEqual(pose(y.r.root, y.r.children).map((v) => v.toFixed(6)));
   });
 });
+
+import { solveCcdChain } from '../src/visual/creatureMotion';
+
+describe('Contact IK (Visual Proposal #7 — contact)', () => {
+  it('CCD brings a chain effector onto a reachable target and respects weight', () => {
+    const bones: THREE.Bone[] = [];
+    for (let i = 0; i < 5; i++) {
+      const b = new THREE.Bone();
+      if (i > 0) {
+        b.position.set(0, 0, -1);
+        bones[i - 1].add(b);
+      }
+      bones.push(b);
+    }
+    const target = new THREE.Vector3(0, -1.6, -3.2);
+    const start = bones[4].getWorldPosition(new THREE.Vector3()).distanceTo(target);
+    const halfway = solveCcdChain(bones.slice(0, 4), bones[4], target, { iterations: 1, weight: 0.3 });
+    expect(halfway).toBeLessThan(start);
+    const final = solveCcdChain(bones.slice(0, 4), bones[4], target, { iterations: 20, maxAnglePerJoint: 0.6 });
+    expect(final).toBeLessThan(0.05);
+  });
+});
