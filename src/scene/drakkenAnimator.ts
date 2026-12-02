@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { collectArticulationNodes } from '../visual/renderBudget';
+import { updateEmissiveActivity, type EmissiveChannel } from '../visual/materialStandard';
+import { getActiveEnvironmentField } from '../visual/environmentField';
+import { CreatureMotion, cadenceForSize, localBoundingRadius, type MotionProfile } from '../visual/creatureMotion';
 import { DrakkenUnitState } from '../sim/forceComposition';
 import { DrakkenAnimationProfile } from './drakkenRegistry';
 import type { AnimationLodTier } from '../cartographer/entityArticulation';
@@ -29,7 +33,9 @@ export class DrakkenAnimator {
   private childNodes: ArticulatedChildNode[] = [];
   private lodTier: AnimationLodTier = 'high_fidelity';
 
-  constructor(private readonly profile: DrakkenAnimationProfile) {}
+  constructor(profile: DrakkenAnimationProfile) {
+    this.motion = new CreatureMotion(profile as MotionProfile);
+  }
 
   public setAnimationLod(lod: AnimationLodTier): void {
     this.lodTier = lod;
@@ -47,6 +53,33 @@ export class DrakkenAnimator {
     return count;
   }
 
+  private emissiveChannels: EmissiveChannel[] = [];
+
+  private motion: CreatureMotion;
+
+  /** The Flux Field pushes trailing parts (springs) in the creature's local frame. */
+  private applyFieldForce(): void {
+    const field = getActiveEnvironmentField();
+    if (!field) {
+      this.motion.externalForce.set(0, 0, 0);
+      return;
+    }
+    const v = field.sample(this.tmpWorldPos, this.motion.externalForce);
+    v.applyQuaternion(this.tmpWorldQuat.clone().invert()).multiplyScalar(0.5);
+    if (v.length() > 1) v.normalize();
+  }
+  private readonly tmpWorldPos = new THREE.Vector3();
+  private readonly tmpWorldQuat = new THREE.Quaternion();
+
+  /** Size-aware cadence (∝ 1/√size) from the strain's canonical metres. */
+  public setCanonicalScale(meters: number | undefined): void {
+    this.motion.cadence = cadenceForSize(meters);
+  }
+
+  public setEmissiveChannels(channels: EmissiveChannel[]): void {
+    this.emissiveChannels = channels;
+  }
+
   public bindModel(root: THREE.Object3D, clips: readonly THREE.AnimationClip[]): void {
     this.disposeMixer();
     this.modelRoot = root;
@@ -55,14 +88,8 @@ export class DrakkenAnimator {
     this.baseScale.copy(root.scale);
     this.childNodes = [];
 
-    const candidates: THREE.Object3D[] = [];
-    root.traverse((obj) => {
-      if (obj === root) return;
-      if ((obj as THREE.Mesh).isMesh || obj.children.length > 0) {
-        candidates.push(obj);
-      }
-    });
-    const maxNodes = Math.min(24, candidates.length);
+    const candidates = collectArticulationNodes(root);
+    const maxNodes = candidates.length;
     for (let i = 0; i < maxNodes; i++) {
       const node = candidates[i];
       const side: -1 | 0 | 1 =
@@ -77,6 +104,9 @@ export class DrakkenAnimator {
         side,
       });
     }
+
+    this.motion.motionScale = THREE.MathUtils.clamp((localBoundingRadius(root) * this.baseScale.x) / 1.2, 0.2, 5);
+    this.motion.resetSprings(this.childNodes.length);
 
     if (clips.length > 0) {
       this.mixer = new THREE.AnimationMixer(root);
@@ -144,123 +174,38 @@ export class DrakkenAnimator {
       }
     }
 
-    // Apply topology-specific secondary articulation driven by simulation time & state
+    // One Body, One Motion: the shared core (same constants as DRAXIS and the Worldbuilder).
     const root = this.modelRoot;
-    const amp = isWorking ? 1.0 : isMoving ? 0.65 : 0.2;
+    this.motion.setSemantic(semKey);
+    updateEmissiveActivity(this.emissiveChannels, isWorking ? 1 : isMoving ? 0.5 : 0.15, simTime);
     const articulateChildren = !this.mixer && this.lodTier !== 'low_resource';
     const childDamp = this.lodTier === 'balanced' ? 0.7 : 1.0;
+    this.motion.springsEnabled = this.lodTier === 'high_fidelity';
 
+    root.position.copy(this.basePos);
+    root.rotation.copy(this.baseRot);
+    root.scale.copy(this.baseScale);
     if (!this.mixer) {
-      root.scale.copy(this.baseScale);
       for (const c of this.childNodes) {
         c.node.position.copy(c.restPos);
         c.node.rotation.copy(c.restRot);
         c.node.scale.copy(c.restScale);
       }
     }
-
-    switch (this.profile) {
-      case 'mineral_quadruped': {
-        root.position.y = this.basePos.y + Math.sin(simTime * 2.4) * 0.08 * amp;
-        root.rotation.x = this.baseRot.x + Math.sin(simTime * 1.8) * 0.05 * amp;
-        root.rotation.z = this.baseRot.z + Math.cos(simTime * 1.5) * 0.04 * amp;
-        if (articulateChildren) {
-          for (const c of this.childNodes) {
-            const p = simTime * 2.4 + c.index * 1.57;
-            c.node.rotation.x = c.restRot.x + Math.sin(p) * 0.08 * amp * childDamp;
-          }
-        }
-        break;
-      }
-      case 'vortex_column': {
-        const spin = isWorking ? 1.45 : 0.45;
-        root.rotation.y = this.baseRot.y + simTime * spin;
-        root.position.y = this.basePos.y + Math.sin(simTime * 2.1) * 0.16 * amp;
-        if (articulateChildren) {
-          for (const c of this.childNodes) {
-            const dir = c.index % 2 === 0 ? 1 : -1;
-            c.node.rotation.y = c.restRot.y + simTime * spin * dir * 0.5 * childDamp;
-          }
-        }
-        break;
-      }
-      case 'winged_chorister': {
-        root.position.y = this.basePos.y + Math.sin(simTime * 4.2) * 0.18 * amp;
-        root.rotation.z = this.baseRot.z + Math.sin(simTime * 6.5) * 0.09 * amp;
-        root.rotation.x = this.baseRot.x + Math.cos(simTime * 2.1) * 0.06 * amp;
-        if (articulateChildren) {
-          for (const c of this.childNodes) {
-            if (c.side !== 0) {
-              c.node.rotation.z =
-                c.restRot.z + c.side * Math.sin(simTime * 5.2 - c.normIndex * 0.8) * 0.18 * amp * childDamp;
-            }
-          }
-        }
-        break;
-      }
-      case 'serpentine_wyrm': {
-        root.position.x = this.basePos.x + Math.sin(simTime * 2.2) * 0.14 * amp;
-        root.position.y = this.basePos.y + Math.cos(simTime * 1.9) * 0.12 * amp;
-        root.rotation.z = this.baseRot.z + Math.sin(simTime * 2.2) * 0.14 * amp;
-        root.rotation.y = this.baseRot.y + Math.cos(simTime * 1.4) * 0.08 * amp;
-        if (articulateChildren) {
-          for (const c of this.childNodes) {
-            const wave = simTime * 3.0 - c.normIndex * 2.4;
-            c.node.rotation.y = c.restRot.y + Math.sin(wave) * 0.15 * amp * childDamp;
-          }
-        }
-        break;
-      }
-      case 'orbital_titan': {
-        root.rotation.z = this.baseRot.z + Math.sin(simTime * 0.55) * 0.16;
-        root.position.y = this.basePos.y + Math.sin(simTime * 0.7) * 0.25;
-        if (articulateChildren) {
-          for (const c of this.childNodes) {
-            c.node.rotation.z =
-              c.restRot.z + Math.sin(simTime * 0.45 + c.normIndex * 1.6) * 0.03 * amp * childDamp;
-          }
-        }
-        break;
-      }
-      case 'ring_serpent': {
-        root.rotation.z = this.baseRot.z + simTime * (isWorking ? 0.95 : 0.35);
-        root.position.y = this.basePos.y + Math.sin(simTime * 2.4) * 0.14 * amp;
-        if (articulateChildren) {
-          for (const c of this.childNodes) {
-            c.node.rotation.x =
-              c.restRot.x + Math.sin(simTime * 2.6 - c.normIndex * 2.2) * 0.14 * amp * childDamp;
-          }
-        }
-        break;
-      }
-      case 'gantry_leviathan': {
-        root.position.y = this.basePos.y + Math.sin(simTime * 1.1) * 0.08 * amp;
-        root.rotation.x = this.baseRot.x + Math.sin(simTime * 0.9) * 0.04 * amp;
-        if (articulateChildren) {
-          for (const c of this.childNodes) {
-            c.node.position.y = c.restPos.y + Math.sin(simTime * 2.2 + c.index * 0.9) * 0.04 * amp * childDamp;
-          }
-        }
-        break;
-      }
-      case 'furnace_crucible': {
-        // Slow heavy crucible throb preserving authored baseScale
-        const throb = 1 + Math.sin(simTime * 2.8) * 0.025 * amp;
-        root.scale.copy(this.baseScale).multiplyScalar(throb);
-        root.position.y = this.basePos.y + (throb - 1) * 2.5;
-        root.rotation.z = this.baseRot.z + Math.sin(simTime * 0.8) * 0.03 * amp;
-        break;
-      }
-      case 'extrusion_engine': {
-        root.position.y = this.basePos.y + Math.sin(simTime * 1.6) * 0.05 * amp;
-        if (articulateChildren) {
-          for (const c of this.childNodes) {
-            c.node.position.z = c.restPos.z + Math.sin(simTime * 2.6 + c.index * 0.8) * 0.04 * amp * childDamp;
-          }
-        }
-        break;
+    if (simDt > 0) {
+      this.motion.advance(simDt);
+      const parent = root.parent;
+      if (parent) {
+        parent.getWorldPosition(this.tmpWorldPos);
+        parent.getWorldQuaternion(this.tmpWorldQuat);
+        this.applyFieldForce();
+        this.motion.observe(this.tmpWorldPos, this.tmpWorldQuat, simDt);
       }
     }
+    this.motion.apply(root, { pos: this.basePos, rot: this.baseRot, scale: this.baseScale }, this.childNodes, simDt, {
+      articulate: articulateChildren,
+      childDamp,
+    });
   }
 
   private disposeMixer(): void {

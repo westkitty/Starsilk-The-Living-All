@@ -34,6 +34,12 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Asset budget gate
+        run: npm run validate:budgets
+
+      - name: Anatomy grammar check (unique, skinned, canon-safe, up to date)
+        run: npm run anatomy:check
+
       - name: Build production bundle
         run: npm run build
 

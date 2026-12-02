@@ -670,16 +670,16 @@ export class WorldbuilderEditorOverlay {
         return;
       }
       const wb = this.getWbScene();
-      if (wb?.triggerStarKnifeCollapse()) {
-        this.ledger.recordCollapse(
-          this.activeSystem.name,
-          this.activeSystem.bodies.length,
-          this.activeSystem.entities.length,
-          this.activeSystem.locationMeta?.zipGates.length || 0,
-        );
+      const sys = this.activeSystem;
+      const counts = [sys.bodies.length, sys.entities.length, sys.locationMeta?.zipGates.length || 0] as const;
+      // Cause & Consequence: staged sequence; bookkeeping happens at the moment of collapse.
+      wb?.beginStarKnifeSequence(() => {
+        this.ledger.recordCollapse(sys.name, counts[0], counts[1], counts[2]);
         this.audio.playCollapseTransient();
-        this.store.save(this.activeSystem);
-      }
+        this.store.save(sys);
+        if (this.isEditOpen) this.renderEditPanel();
+        if (this.isAtlasOpen) this.renderAtlasModal();
+      });
       this.interfaceController.closeModal();
       if (this.isEditOpen) this.renderEditPanel();
       if (this.isAtlasOpen) this.renderAtlasModal();

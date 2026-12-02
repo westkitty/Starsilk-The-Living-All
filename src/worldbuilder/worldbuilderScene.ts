@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { createMulberry32, hash1D } from '../sim/prng';
+import { createFiniteGuardPass } from '../visual/finiteGuard';
+import { createLensingPass, projectLens, type ScreenLens } from '../visual/lensingPass';
+import { OrbitalTraffic, createZodiacalBand, lanesForBody, type TrafficLane } from '../visual/scaleAndDepth';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -30,6 +34,13 @@ import { LocationLoadCoordinator, type LocationLoadToken } from '../cartographer
 import { evaluateEllipticalOrbitPoint, sampleOrbitTrajectory } from '../cartographer/orbitalTruth';
 import type { AnimationLodTier, EntityAnimatorHandle } from '../cartographer/entityArticulation';
 import { TouchInteractionEngine } from '../cartographer/touchEngine';
+import { STAR_LIGHT_INTENSITY, StellarLightRig, type StellarSource } from '../visual/lightRig';
+import { setAtmosphereQuality } from '../visual/atmosphere';
+import { EnvironmentField, setActiveEnvironmentField, type FieldSource } from '../visual/environmentField';
+import { PlanetaryMemory, memoryKindForEffect } from '../visual/planetaryMemory';
+import { getDraxisEntry } from '../draxis/draxisRegistry';
+import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
+import { updateEmissiveActivity } from '../visual/materialStandard';
 import { bindCanvasInput } from '../cartographer/canvasInputBinding';
 
 const isVec3 = (v: [number, number, number] | null): v is [number, number, number] => v !== null;
@@ -78,7 +89,9 @@ export class WorldbuilderScene {
   private collapseElapsed = 0;
   private destructionStats = { bodiesConsumed: 0, entitiesConsumed: 0, gatesConsumed: 0 };
 
-  private ambientLight = new THREE.AmbientLight(0x334155, 0.55);
+  // Shared Light and Matter: space is dark; fill comes from the rig's tiny ambient + bounce.
+  private ambientLight = new THREE.AmbientLight(0x334155, 0.07);
+  public readonly lightRig = new StellarLightRig();
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
   private cinematicGradePass: ShaderPass;
@@ -106,6 +119,15 @@ export class WorldbuilderScene {
   private onStylusStroke?: (points: [number, number, number][], pressures: number[]) => void;
   private disposeInput: (() => void) | null = null;
   private qualityPixelCap = 2;
+  private readonly lensingPass = createLensingPass();
+  private readonly blackHoleRadii = new Map<string, number>();
+  private readonly traffic = new OrbitalTraffic(30, 0.22);
+  private readonly trafficCenters = new Map<string, THREE.Vector3>();
+  private zodiacal: THREE.Mesh | null = null;
+  private readonly events = new SpatialEventBus();
+  public readonly field = new EnvironmentField(1, 0.25, 0.05);
+  private readonly trauma = new CameraTrauma(0.9, 0.025, 0.7);
+  private pendingCollapse: { event: SpatialEvent; onCollapsed?: () => void } | null = null;
   private annotationGroup = new THREE.Group();
   private strokePreview = new THREE.Line(
     new THREE.BufferGeometry(),
@@ -168,7 +190,7 @@ export class WorldbuilderScene {
     });
 
     this.scene.background = new THREE.Color(0x03050a);
-    this.envRenderTarget = this.createSpaceEnvironmentMap();
+    this.envRenderTarget = this.lightRig.buildEnvironment(this.renderer)!;
     this.scene.environment = this.envRenderTarget.texture;
     this.scene.add(this.ambientLight);
 
@@ -181,11 +203,14 @@ export class WorldbuilderScene {
 
     this.starfield = this.buildStarfield();
     this.scene.add(this.starfield);
+    this.scene.add(this.traffic.group);
 
     const initW = hostEl.clientWidth || window.innerWidth;
     const initH = Math.max(1, hostEl.clientHeight || window.innerHeight);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(createFiniteGuardPass());
+    this.composer.addPass(this.lensingPass);
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.54, 0.85);
     this.composer.addPass(this.bloomPass);
     this.cinematicGradePass = createCinematicGradePass();
@@ -359,24 +384,6 @@ export class WorldbuilderScene {
     }
   }
 
-  private createSpaceEnvironmentMap(): THREE.WebGLRenderTarget {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x03060d);
-    const warm = new THREE.Mesh(new THREE.SphereGeometry(6, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffd28e }));
-    warm.position.set(24, 6, -12);
-    const azure = new THREE.Mesh(new THREE.SphereGeometry(8, 12, 12), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
-    azure.position.set(-22, -10, 18);
-    envScene.add(warm, azure);
-    const rt = pmrem.fromScene(envScene, 0.04);
-    warm.geometry.dispose();
-    (warm.material as THREE.Material).dispose();
-    azure.geometry.dispose();
-    (azure.material as THREE.Material).dispose();
-    pmrem.dispose();
-    return rt;
-  }
-
   private buildStarfield(): THREE.Points {
     const count = 4200;
     const pos = new Float32Array(count * 3);
@@ -388,16 +395,17 @@ export class WorldbuilderScene {
       new THREE.Color(0xfde68a),
       new THREE.Color(0xfdba74),
     ];
+    const rng = createMulberry32(20260410);
     for (let i = 0; i < count; i++) {
-      const r = 1400 + Math.random() * 2600;
-      const theta = Math.random() * Math.PI * 2;
-      const bandBias = i < count * 0.38 ? (Math.random() - 0.5) * 0.45 : Math.acos(2 * Math.random() - 1) - Math.PI / 2;
+      const r = 1400 + rng() * 2600;
+      const theta = rng() * Math.PI * 2;
+      const bandBias = i < count * 0.38 ? (rng() - 0.5) * 0.45 : Math.acos(2 * rng() - 1) - Math.PI / 2;
       const phi = Math.PI / 2 + bandBias;
       pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       pos[i * 3 + 1] = r * Math.cos(phi);
       pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
 
-      const mag = Math.pow(Math.random(), 1.9);
+      const mag = Math.pow(rng(), 1.9);
       const lum = 0.62 + mag * 0.88;
       sizes[i] = 1.6 + mag * 3.4;
       const c = palette[i % palette.length];
@@ -473,6 +481,153 @@ export class WorldbuilderScene {
     this.onStarLongPress = cb;
   }
 
+  /** Feeds the shared light rig: real stars, the largest bodies as occluders, active emitters. */
+  private syncLightRig(collapsed: boolean): void {
+    const tmp = new THREE.Vector3();
+    const stars: StellarSource[] = [];
+    if (!collapsed) {
+      this.stars.forEach((s) => {
+        s.rig.group.getWorldPosition(tmp);
+        stars.push({ position: tmp.clone(), color: new THREE.Color(s.cfg.colorHex), radius: s.cfg.radius, intensity: 1.15 });
+      });
+    }
+    this.lightRig.setStars(stars);
+    const occ: { center: THREE.Vector3; radius: number }[] = [];
+    this.bodies.forEach((b) => {
+      b.rig.group.getWorldPosition(tmp);
+      occ.push({ center: tmp.clone(), radius: b.cfg.radius });
+    });
+    occ.sort((a, b) => b.radius - a.radius);
+    this.lightRig.setOccluders(occ);
+    if (!collapsed) {
+      this.entities.forEach((ent) => {
+        if (!ent.cfg.effectEnabled || !ent.cfg.visible) return;
+        ent.visual.group.getWorldPosition(tmp);
+        this.lightRig.submitEmitter(tmp, ent.cfg.effectColor || '#38bdf8', 0.55 * ent.cfg.effectIntensity, 2.5 * ent.cfg.effectReach * ent.cfg.scale);
+      });
+    }
+    this.lightRig.commitEmitters();
+  }
+
+  /** Planetary Memory: entities working close to a body leave marks where they act. */
+  private recordPlanetaryMemory(dt: number): void {
+    if (dt <= 0) return;
+    const tmp = new THREE.Vector3();
+    this.entities.forEach((ent) => {
+      if (!ent.cfg.effectEnabled || !ent.cfg.visible) return;
+      ent.visual.group.getWorldPosition(tmp);
+      let best: BodyRuntime | null = null;
+      let bestD = Infinity;
+      this.bodies.forEach((b) => {
+        const d = b.rig.group.getWorldPosition(new THREE.Vector3()).distanceTo(tmp) / b.cfg.radius;
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      });
+      const body = best as BodyRuntime | null;
+      if (!body || bestD > 4) return;
+      body.rig.surfaceMesh.updateMatrixWorld();
+      const local = body.rig.surfaceMesh.worldToLocal(tmp.clone());
+      const { lat, lon } = PlanetaryMemory.toLatLon(local);
+      const kind = memoryKindForEffect(ent.cfg.kind === 'drakken' ? getDraxisEntry(ent.cfg.assetId)?.effectProfile?.kind : undefined);
+      body.rig.memory.deposit(lat, lon, kind, dt * 0.04 * ent.cfg.effectIntensity, 0.3);
+    });
+  }
+
+  /** Real Distance: traffic around inhabited worlds (scale witnesses) and the zodiacal band. */
+  private buildScaleAndDepth(sys: StarSystemDefinition, collapsed: boolean): void {
+    this.trafficCenters.clear();
+    const lanes: TrafficLane[] = [];
+    if (!collapsed) {
+      sys.bodies.forEach((b, i) => {
+        const civil = b.inhabitedLights || b.planetType === 'inhabited' || b.planetType === 'oceanic' || b.planetType === 'terrestrial';
+        if (!civil) return;
+        const center = new THREE.Vector3();
+        this.trafficCenters.set(b.id, center);
+        lanes.push(...lanesForBody(center, b.radius, (sys.seed ?? 1) * 131 + i * 17, b.inhabitedLights ? 4 : 2));
+      });
+    }
+    this.traffic.setLanes(lanes);
+    if (this.zodiacal) {
+      this.scene.remove(this.zodiacal);
+      this.zodiacal.geometry.dispose();
+      (this.zodiacal.material as THREE.Material).dispose();
+      this.zodiacal = null;
+    }
+    if (!collapsed && sys.stars.length > 0) {
+      const extent = Math.max(80, ...sys.bodies.map((b) => b.orbit.semiMajorAxis * 1.35));
+      this.zodiacal = createZodiacalBand(extent, this.lightRig, this.field);
+      this.zodiacal.position.y = sys.stars[0].position[1];
+      this.scene.add(this.zodiacal);
+    }
+  }
+
+  private updateTraffic(): void {
+    this.trafficCenters.forEach((center, id) => {
+      this.bodies.get(id)?.rig.group.getWorldPosition(center);
+    });
+    this.traffic.update(this.simTime);
+  }
+
+  /** Real Gravity: black holes and lensing-kind Drakken bend the background. */
+  private updateLenses(): void {
+    const lenses: ScreenLens[] = [];
+    const tmp = new THREE.Vector3();
+    this.camera.updateMatrixWorld();
+    this.blackHoles.forEach((bh, id) => {
+      const l = projectLens(this.camera, bh.group.getWorldPosition(tmp), (this.blackHoleRadii.get(id) ?? 5) * 2.6, 1);
+      if (l) lenses.push(l);
+    });
+    this.entities.forEach((ent) => {
+      if (!ent.cfg.effectEnabled || ent.cfg.kind !== 'drakken' || !ent.cfg.visible) return;
+      if (getDraxisEntry(ent.cfg.assetId)?.effectProfile?.kind !== 'gravitational_lensing') return;
+      const l = projectLens(this.camera, ent.visual.group.getWorldPosition(tmp), 1.4 * ent.cfg.scale * ent.cfg.effectReach, 0.22 * Math.min(1.5, ent.cfg.effectIntensity));
+      if (l) lenses.push(l);
+    });
+    lenses.sort((a, b) => b.thetaE * b.strength - a.thetaE * a.strength);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    this.lensingPass.setLenses(lenses, size.x / Math.max(1, size.y));
+  }
+
+  /** The Flux Field: stellar outflow, body wells, black-hole infall, Drakken vortices, event fronts. */
+  private syncEnvironmentField(collapsed: boolean): void {
+    const tmp = new THREE.Vector3();
+    const sources: FieldSource[] = [];
+    if (!collapsed) {
+      this.stars.forEach((s) => {
+        sources.push({ kind: 'outflow', position: s.rig.group.getWorldPosition(new THREE.Vector3()), strength: 1.4, radius: s.cfg.radius * 1.6 });
+      });
+    }
+    this.blackHoles.forEach((bh) => {
+      sources.push({ kind: 'well', position: bh.group.getWorldPosition(new THREE.Vector3()), strength: 4, radius: 30 });
+    });
+    this.bodies.forEach((b) => {
+      sources.push({ kind: 'well', position: b.rig.group.getWorldPosition(new THREE.Vector3()), strength: 0.35, radius: b.cfg.radius * 3 });
+    });
+    this.entities.forEach((ent) => {
+      if (!ent.cfg.effectEnabled || ent.cfg.kind !== 'drakken') return;
+      const kind = getDraxisEntry(ent.cfg.assetId)?.effectProfile?.kind;
+      if (kind !== 'barometric_vortex' && kind !== 'orbital_extrusion') return;
+      ent.visual.group.getWorldPosition(tmp);
+      sources.push({ kind: 'vortex', position: tmp.clone(), strength: 1.2 * ent.cfg.effectIntensity, radius: 4 * ent.cfg.effectReach * ent.cfg.scale });
+    });
+    this.field.setTime(this.simTime);
+    this.field.setSourcesWithEvents(sources, this.events);
+    setActiveEnvironmentField(this.field);
+  }
+
+  /** Rebuilds the reflection environment from the real stars when they change. */
+  private refreshLightEnvironment(): void {
+    this.syncLightRig(Boolean(this.system?.locationMeta?.starCollapsed));
+    const rt = this.lightRig.buildEnvironment(this.renderer, new THREE.Vector3(), this.envRenderTarget);
+    if (rt) {
+      this.envRenderTarget.dispose();
+      this.envRenderTarget = rt;
+      this.scene.environment = rt.texture;
+    }
+  }
+
   public setOnPlacementTap(cb: (pos: [number, number, number]) => void): void {
     this.onPlacementTap = cb;
   }
@@ -497,7 +652,11 @@ export class WorldbuilderScene {
   }
 
   /** R33: quality preset caps pixel ratio (on top of the render profile's cap) and bloom. */
-  public applyQuality(spec: { pixelRatioCap: number; bloomEnabled: boolean }): void {
+  public applyQuality(spec: { id?: string; pixelRatioCap: number; bloomEnabled: boolean }): void {
+    if (spec.id) {
+      this.lightRig.setQuality(spec.id);
+      setAtmosphereQuality(spec.id);
+    }
     this.qualityPixelCap = spec.pixelRatioCap;
     this.bloomPass.enabled = spec.bloomEnabled;
     this.applyPixelRatio();
@@ -518,6 +677,8 @@ export class WorldbuilderScene {
   public setRenderProfile(profileId: LivingAllRenderProfileId): void {
     this.renderProfile = profileId;
     applyRenderProfile(profileId, this.renderer, this.scene, this.ambientLight);
+    // Realistic profiles keep space dark; stylised/inspection profiles keep their flat fill.
+    if (profileId !== 'cel_shaded_starsilk' && profileId !== 'asset_inspection') this.ambientLight.intensity *= 0.15;
     this.applyPixelRatio();
     const autoLod: AnimationLodTier =
       profileId === 'low_resource'
@@ -599,12 +760,19 @@ export class WorldbuilderScene {
         const bh = createBlackHoleRig(s.radius, s.position);
         this.scene.add(bh.group);
         this.blackHoles.set(s.id, bh);
+        this.blackHoleRadii.set(s.id, s.radius);
       } else {
         const rig = createStarVisual(s);
         this.scene.add(rig.group);
         this.stars.set(s.id, { cfg: s, rig });
         if (starsilkOn) {
-          const ribbon = createStarsilkRibbon(s.radius, sys.seed);
+          // Starsilk always drifts toward the NEAREST star: keep each star's strands inside its own region.
+          let nearest = Infinity;
+          for (const o of sys.stars) {
+            if (o.id === s.id) continue;
+            nearest = Math.min(nearest, Math.hypot(o.position[0] - s.position[0], o.position[1] - s.position[1], o.position[2] - s.position[2]));
+          }
+          const ribbon = createStarsilkRibbon(s.radius, sys.seed + sys.stars.indexOf(s) * 17, nearest);
           this.scene.add(ribbon.group);
           this.ribbons.set(s.id, ribbon);
         }
@@ -612,7 +780,7 @@ export class WorldbuilderScene {
     }
 
     for (const b of sys.bodies) {
-      const rig = createPlanetVisual(b);
+      const rig = createPlanetVisual(b, this.lightRig);
       const pts = sampleOrbitTrajectory(b.orbit, 96).map(([x, y, z]) => new THREE.Vector3(x, y, z));
       const orbitLine = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(pts),
@@ -629,6 +797,9 @@ export class WorldbuilderScene {
       this.scene.add(gateRig.group);
       this.zipGates.set(g.id, gateRig);
     }
+
+    this.refreshLightEnvironment();
+    this.buildScaleAndDepth(sys, collapsed);
 
     for (const e of sys.entities) {
       if (!this.loadCoordinator.isCurrent(token)) return;
@@ -652,7 +823,11 @@ export class WorldbuilderScene {
     visual.group.scale.setScalar(e.scale);
     visual.group.visible = e.visible;
     visual.animator?.setAnimationLod(this.animationLod);
-    const effect = new WorldbuilderCausalEffect(e.effectColor || '#38bdf8');
+    this.lightRig.injectIntoTree(visual.group);
+    const effectKind = e.kind === 'drakken' ? getDraxisEntry(e.assetId)?.effectProfile?.kind ?? 'genesis_pulse' : 'harmonic_resonance';
+    let effectSeed = 7;
+    for (const ch of e.id) effectSeed = (effectSeed * 31 + ch.charCodeAt(0)) >>> 0;
+    const effect = new WorldbuilderCausalEffect(e.effectColor || '#38bdf8', 96, effectKind, this.field, effectSeed);
     this.scene.add(visual.group, effect.worldGroup);
     this.entities.set(e.id, { cfg: e, visual, effect });
     this.onEntitySpawned?.(e.id);
@@ -713,7 +888,7 @@ export class WorldbuilderScene {
         r,
         angle,
         y: p.y,
-        angularVel: 0.75 + Math.random() * 0.45,
+        angularVel: 0.75 + hash1D(this.infallTracks.size + 1, 77) * 0.45,
         radialVel: Math.max(3.5, r / 9.5),
         consumed: false,
         colorHex,
@@ -742,6 +917,83 @@ export class WorldbuilderScene {
     return restored;
   }
 
+  /**
+   * Staged Star Knife sequence: Starsilk is pulled taut and withdrawn (anticipation), the star
+   * convulses and dims (escalation), then the collapse, flash and a light front that reaches
+   * near bodies before far ones (climax → aftermath). Returns false when not permitted.
+   */
+  public beginStarKnifeSequence(onCollapsed?: () => void): boolean {
+    if (!this.system || this.system.isCanon || this.system.locationMeta?.starCollapsed || this.pendingCollapse) return false;
+    const first = this.stars.values().next().value as { cfg: StarConfig; rig: StarVisualRig } | undefined;
+    if (!first) return false;
+    const origin = first.rig.group.getWorldPosition(new THREE.Vector3());
+    const ev = this.events.publish({
+      type: 'star_collapse',
+      origin,
+      energy: 1.6,
+      radius: first.cfg.radius * 6,
+      propagationSpeed: 45,
+      color: '#d6ecff',
+    });
+    this.pendingCollapse = { event: ev, onCollapsed };
+    return true;
+  }
+
+  public getEventBus(): SpatialEventBus {
+    return this.events;
+  }
+
+  private stepEvents(dt: number): void {
+    this.events.step(dt);
+    this.trauma.step(dt);
+    const now = this.events.now();
+
+    // Pre-collapse: Starsilk withdrawn, star convulses and dims.
+    if (this.pendingCollapse) {
+      const ev = this.pendingCollapse.event;
+      const lt = now - ev.t0;
+      const rel = releaseTime(ev.envelope);
+      const k = Math.min(1, lt / rel);
+      this.ribbons.forEach((r) => r.setWithdrawn(k * k));
+      this.stars.forEach((st) => {
+        const convulse = 1 + Math.sin(lt * (18 + 40 * k)) * 0.035 * k - 0.08 * k * k;
+        st.rig.group.scale.setScalar(convulse);
+        st.rig.light.intensity = STAR_LIGHT_INTENSITY * (1 - 0.6 * k);
+      });
+      this.trauma.atLeast(0.25 * k);
+      if (lt >= rel) {
+        const done = this.pendingCollapse.onCollapsed;
+        this.pendingCollapse = null;
+        this.triggerStarKnifeCollapse();
+        this.trauma.add(0.95);
+        done?.();
+      }
+    }
+
+    // Strongest live event drives the travelling light front and the global flash.
+    let lead: SpatialEvent | null = null;
+    let leadEnergy = 0;
+    for (const e of this.events.active()) {
+      this.trauma.atLeast(this.events.intensityAt(e, this.camera.position) * 0.7);
+      const since = now - e.t0 - releaseTime(e.envelope);
+      if (since < 0) continue;
+      const strength = e.energy * Math.exp(-since / Math.max(0.3, e.envelope.aftermath * 0.35));
+      if (strength > leadEnergy) {
+        lead = e;
+        leadEnergy = strength;
+      }
+    }
+    if (lead) {
+      const since = now - lead.t0 - releaseTime(lead.envelope);
+      this.lightRig.setWave(lead.origin, this.events.frontRadius(lead), lead.radius * 0.5, lead.color, leadEnergy * 0.9);
+      const climax = since < lead.envelope.climax ? 1 - since / lead.envelope.climax : 0;
+      this.lightRig.setFlash(lead.color, climax * 0.35 * lead.energy);
+    } else {
+      this.lightRig.setWave(new THREE.Vector3(), 0, 0, 0x000000, 0);
+      this.lightRig.setFlash(0x000000, 0);
+    }
+  }
+
   public hasPreCollapseCheckpoint(): boolean {
     return this.preCollapseSnapshot !== null;
   }
@@ -756,6 +1008,14 @@ export class WorldbuilderScene {
     if (!res.ok || !res.destinationGate) return { ok: false, reason: res.reason };
 
     gate.setState('traversal');
+    this.events.publish({
+      type: 'gate_traversal',
+      origin: gate.group.getWorldPosition(new THREE.Vector3()),
+      energy: 0.55,
+      radius: 6,
+      propagationSpeed: 30,
+      color: '#7bf4ff',
+    });
     const destRig = this.zipGates.get(res.destinationGate.id);
     destRig?.setState('traversal');
 
@@ -877,6 +1137,11 @@ export class WorldbuilderScene {
     const tmpOrigin = new THREE.Vector3();
     this.entities.forEach((ent) => {
       if (!collapsed) ent.visual.animator?.update(stepDt);
+      updateEmissiveActivity(
+        ent.visual.emissiveChannels,
+        collapsed ? 0 : ent.cfg.effectEnabled ? 0.35 + 0.65 * Math.min(1, ent.cfg.effectIntensity) : 0.2,
+        this.simTime,
+      );
       ent.visual.group.getWorldPosition(tmpOrigin);
       ent.effect.update(
         dt,
@@ -889,6 +1154,9 @@ export class WorldbuilderScene {
       );
     });
 
+    this.syncLightRig(collapsed);
+    this.syncEnvironmentField(collapsed);
+    if (!collapsed) this.recordPlanetaryMemory(stepDt);
     this.cameraDirector.update(dt, this.camera, this.controls.target, this.resolveWorldPosition);
     this.controls.update();
     if (this.placementMarker.visible) {
@@ -896,18 +1164,20 @@ export class WorldbuilderScene {
       this.placementMarker.scale.setScalar(Math.max(0.2, this.camera.position.distanceTo(this.placementMarker.position) * 0.025));
     }
 
-    if (collapsed && this.collapseElapsed < 2.0 && !prefersReducedMotion()) {
-      const shake = (1 - this.collapseElapsed / 2.0) * 0.45;
-      this.camera.position.x += (Math.random() - 0.5) * shake;
-      this.camera.position.y += (Math.random() - 0.5) * shake;
-    }
+    this.stepEvents(dt);
+    this.updateLenses();
+    this.updateTraffic();
 
+    // Cause & Consequence: band-limited trauma applied for this frame only (no drift).
+    this.trauma.reducedMotion = prefersReducedMotion();
+    this.trauma.apply(this.camera);
     if (this.renderProfile === 'low_resource') {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.cinematicGradePass.uniforms.uTime.value = this.simTime;
       this.composer.render();
     }
+    this.trauma.restore(this.camera);
 
     (window as unknown as Record<string, unknown>).__WORLDBUILDER_DEBUG__ = {
       systemId: this.system?.id ?? null,
@@ -1099,6 +1369,7 @@ export class WorldbuilderScene {
     this.ribbons.clear();
     this.blackHoles.forEach((b) => { this.scene.remove(b.group); b.dispose(); });
     this.blackHoles.clear();
+    this.blackHoleRadii.clear();
     this.zipGates.forEach((g) => { this.scene.remove(g.group); g.dispose(); });
     this.zipGates.clear();
     this.bodies.forEach((b) => {
@@ -1117,6 +1388,7 @@ export class WorldbuilderScene {
   }
 
   public dispose(): void {
+    this.traffic.dispose();
     this.disposeInput?.();
     this.disposeInput = null;
     this.setAnnotationOverlays([]);

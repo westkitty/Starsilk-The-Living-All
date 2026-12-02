@@ -1,8 +1,8 @@
 {
   "version": "1.0.0",
-  "generatedAt": "2026-11-30T22:32:24.694Z",
+  "generatedAt": "2026-12-02T05:35:05.026Z",
   "totalModels": 65,
-  "totalBytes": 25180644,
+  "totalBytes": 30703192,
   "entries": [
     {
       "id": "000_the_egg",
@@ -113,31 +113,26 @@
       "terraforming": "Geological ............ UNRATED Atmospheric ......... UNRATED Biosphere ............ UNRATED",
       "combat": "OFFENSIVE ............ F — None DEFENSIVE ............ B — Encoded Self-Shielding Layer MOBILITY ............. F — Fixed Spatial Anchor",
       "tactical": "Eggs are never meant for combat, but proximity to planetary faultlines or cosmic leypoints can trigger violent terra-emergence. Rogue hatchings have reshaped entire biospheres.",
-      "assetBytes": 31384,
-      "sha256": "7bc81c84ae610e9629379c0231e3e83a81bdcaea042dbb56816b45b1e5f46446",
-      "meshCount": 10,
-      "triangleCount": 168,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 166752,
+      "sha256": "a8c3d5c2fab8b991dae8f5755a14bbcd13e6462cc01bf056797d1025724166cb",
+      "meshCount": 13,
+      "triangleCount": 4494,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.378,
-          -0.85,
-          -1.314
+          -0.96,
+          -0.983,
+          -1.223
         ],
         "max": [
-          1.378,
-          0.85,
-          1.4
+          0.96,
+          0.983,
+          1.223
         ],
         "size": [
-          2.756,
-          1.7,
-          2.714
+          1.92,
+          1.966,
+          2.446
         ]
       },
       "previewPath": "./draxis/previews/the_egg.svg",
@@ -422,31 +417,26 @@
       "terraforming": "Geological ............. S Atmospheric .......... D Biosphere ............ D",
       "combat": "OFFENSIVE ............ D — Planetary Scale Tremor Pulse DEFENSIVE ............ S — Monolithic Crystal Armor MOBILITY ............ F — Inertial Drift",
       "tactical": "Used rarely due to massive timescale. Immobile in combat, but impossible to remove. Capable of enduring planetary bombardment. Emits anti-macro interference fields.",
-      "assetBytes": 27948,
-      "sha256": "fa9b3a0712e81a0616b3e1dc82b8c89f80cd4751b6f8e61e70c328dba1e15ce7",
-      "meshCount": 6,
-      "triangleCount": 312,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 161372,
+      "sha256": "e9e6b72bfca8eeec86bd758d2586aef61a3b629fb888d2db8b9f9f13b3165adb",
+      "meshCount": 22,
+      "triangleCount": 3484,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.59,
-          -1.59,
-          -1.211
+          -1.037,
+          -0.97,
+          -1.301
         ],
         "max": [
-          1.59,
-          1.59,
-          1.256
+          1.037,
+          0.97,
+          1.301
         ],
         "size": [
-          3.18,
-          3.18,
-          2.467
+          2.074,
+          1.941,
+          2.603
         ]
       },
       "previewPath": "./draxis/previews/002_granithelion.svg",
@@ -1035,31 +1025,26 @@
       "terraforming": "Geological ............. C Atmospheric .......... A Biosphere ............ B",
       "combat": "OFFENSIVE ............ D — Light Spindle Beams DEFENSIVE ............ B — Prism Mirage Shield MOBILITY ............ C — Refractive Skitter",
       "tactical": "Deployed during periods of recovery, not war. Useful in reinforcing data-supply lines across scarred terrain. Vulnerable to blunt-force macrofields.",
-      "assetBytes": 38544,
-      "sha256": "9531b76aa34f2840b391f0c38b15a10aa6aa55a4ea5efdbbc56210d0d3a51067",
-      "meshCount": 9,
-      "triangleCount": 252,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 142204,
+      "sha256": "2a7551c919bf8a4932ef1e594636d5becbf878544b8002b47ae9a2e88f857c01",
+      "meshCount": 15,
+      "triangleCount": 3454,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -0.689,
-          -0.743,
-          -1.893
+          -0.594,
+          -0.385,
+          -1.94
         ],
         "max": [
-          0.846,
-          0.867,
-          2.142
+          0.795,
+          0.702,
+          2.143
         ],
         "size": [
-          1.535,
-          1.61,
-          4.034
+          1.389,
+          1.088,
+          4.083
         ]
       },
       "previewPath": "./draxis/previews/006_glassspine.svg",
@@ -1809,31 +1794,26 @@
       "terraforming": "Geological ............. D Atmospheric .......... S Biosphere ............ B",
       "combat": "OFFENSIVE ............ F — None DEFENSIVE ............ A — Predictive Wind Buffers MOBILITY ............ C — Weather Drift",
       "tactical": "Never used during open war. Used by Administration Operative Codec (not as Drakken) after conquest to finalize system integration. Often confused for orbital satellites. Can auto-trigger cleanup macros if tampered with.",
-      "assetBytes": 46628,
-      "sha256": "e1346713585b2850cee7947ef11c00e55992a06c15923bcb0f2cf60d18089067",
-      "meshCount": 7,
-      "triangleCount": 1284,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 182240,
+      "sha256": "0513060d40bf13ade45932c02a9ecf208b395719d355aa135b3e7b471fe09bf2",
+      "meshCount": 19,
+      "triangleCount": 4872,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.316,
-          -1.785,
-          -0.55
+          -0.869,
+          -1.48,
+          -0.741
         ],
         "max": [
-          1.316,
-          2.496,
-          0.55
+          0.869,
+          1.491,
+          0.478
         ],
         "size": [
-          2.631,
-          4.281,
-          1.1
+          1.737,
+          2.972,
+          1.219
         ]
       },
       "previewPath": "./draxis/previews/011_weathernode.svg",
@@ -2118,31 +2098,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... A Biosphere ............ S",
       "combat": "OFFENSIVE ............ A — Fog of Unmaking DEFENSIVE ............ B — Corrosion Shell MOBILITY ............ D — Industrial Drift",
       "tactical": "Intended for area denial. Usually released to punish worlds that resist submission. Later zones often harvested by Glitch-Touched strains to harvest raw protein.",
-      "assetBytes": 21332,
-      "sha256": "30a49b6dc1a51ec9dce19dc9c031bf2e46c107766aef4d5826a099a35413f01d",
-      "meshCount": 8,
-      "triangleCount": 104,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 161792,
+      "sha256": "ac5abcfd883d43a8ecc2664eab07ed886d34169e6d7253a618979d6a755cd51b",
+      "meshCount": 28,
+      "triangleCount": 3412,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.731,
-          -1,
-          -0.525
+          -1.641,
+          -0.409,
+          -1.136
         ],
         "max": [
-          1.731,
-          1.37,
-          0.62
+          2.039,
+          0.86,
+          1.165
         ],
         "size": [
-          3.461,
-          2.37,
-          1.145
+          3.68,
+          1.27,
+          2.301
         ]
       },
       "previewPath": "./draxis/previews/013_fumericus.svg",
@@ -2275,31 +2250,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... A Biosphere ............ C",
       "combat": "OFFENSIVE ............ C — Thermal Ripple Burst DEFENSIVE ............ A — Sadness-Stasis Veil MOBILITY ............ B — Melancholy Drift",
       "tactical": "Used in psychological warfare. Appears post-battle to demoralize survivors. Causes unexplained biospheric trauma and societal collapse. Some claim it sings names of the dead.",
-      "assetBytes": 21324,
-      "sha256": "ddd1669f07173c0d2bcf660b72bfe38939be021b16fd5364367c2028f7fa6d98",
-      "meshCount": 8,
-      "triangleCount": 104,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 233304,
+      "sha256": "8148101895fdf19760210253e550bd6c65904e386e25b079159bf52851401b7f",
+      "meshCount": 39,
+      "triangleCount": 5756,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.846,
-          -1,
-          -0.525
+          -1.13,
+          -0.878,
+          -1.155
         ],
         "max": [
-          1.846,
-          1.37,
-          0.62
+          1.383,
+          0.864,
+          1.175
         ],
         "size": [
-          3.692,
-          2.37,
-          1.145
+          2.514,
+          1.742,
+          2.33
         ]
       },
       "previewPath": "./draxis/previews/014_skymourn.svg",
@@ -2580,31 +2550,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... A Biosphere ............ S",
       "combat": "OFFENSIVE ............ F — None DEFENSIVE ............ C — Pollen Cloud Obscuration MOBILITY ............ B — Jetstream Float",
       "tactical": "Ideal for recovering lost biodiversity or converting lifeless zones into fertile ones. Its deployments often ignored during combat due to non-aggressive status—until entire climates change beneath it.",
-      "assetBytes": 17820,
-      "sha256": "7e137fa60c3de89768d9f055b55ac71a93b64c95b2e8157f851ec825cdcdd18d",
-      "meshCount": 6,
-      "triangleCount": 88,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 190384,
+      "sha256": "cbe419afc4261cdf54b6f893bc03a02fb2f1fbf5573450e991da7738a07063a1",
+      "meshCount": 22,
+      "triangleCount": 4872,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.08,
-          -0.925,
-          -1.1
+          -1.037,
+          -0.974,
+          -1.169
         ],
         "max": [
-          1.08,
-          1.125,
-          1.17
+          1.037,
+          0.923,
+          1.169
         ],
         "size": [
-          2.16,
-          2.05,
-          2.27
+          2.073,
+          1.897,
+          2.338
         ]
       },
       "previewPath": "./draxis/previews/016_pollenvault.svg",
@@ -2735,31 +2700,26 @@
       "terraforming": "Geological ............. C Atmospheric .......... B Biosphere ............ S",
       "combat": "OFFENSIVE ............ B — Neurotoxic Lashing Vines DEFENSIVE ............ B — Regenerative Mold Hide MOBILITY ............ C — Creep and Surge",
       "tactical": "Favored for psychic and surveillance operations. Mycethron bioterrains “remember” movement, heat, pain. Rumored to have converted entire populations into passive data harvesters.",
-      "assetBytes": 21328,
-      "sha256": "a0c9873db31a604e87e2ca8c55d41df747f76f9b5d054f18897e6ef48f796293",
-      "meshCount": 8,
-      "triangleCount": 104,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 220436,
+      "sha256": "6b178b2a32ac2b45d8ceeb93d9658615167f86f169089e32f596cc79a5766c15",
+      "meshCount": 41,
+      "triangleCount": 4826,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.879,
-          -1,
-          -0.525
+          -1.331,
+          -0.886,
+          -1.006
         ],
         "max": [
-          1.879,
-          1.37,
-          0.62
+          1.653,
+          0.705,
+          1.025
         ],
         "size": [
-          3.757,
-          2.37,
-          1.145
+          2.984,
+          1.591,
+          2.03
         ]
       },
       "previewPath": "./draxis/previews/017_mycethron.svg",
@@ -2890,31 +2850,26 @@
       "terraforming": "Geological ............. E Atmospheric .......... A Biosphere ............ A",
       "combat": "OFFENSIVE ............ C — Toxin Downpour DEFENSIVE ............ C — Mistform Veil MOBILITY ............ A — Jetstream Swimming",
       "tactical": "Operates alongside Cloudmaws to saturate terrain. Especially effective when paired with biosensor macros. Multiple strains in orbit can coordinate global precipitation loops.",
-      "assetBytes": 23804,
-      "sha256": "d289f52f7277b76b442c8b05feb494df485a695e07ac26b643a4caeeb3dc7ea4",
-      "meshCount": 7,
-      "triangleCount": 154,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 222808,
+      "sha256": "ca99686ea5aac3be9b082acee423e1764aeedde64e0158569bc34c5f27fa7d04",
+      "meshCount": 43,
+      "triangleCount": 4782,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.01,
-          -1.075,
-          -1.02
+          -0.774,
+          -0.773,
+          -1.421
         ],
         "max": [
-          1.01,
-          1.395,
-          1.475
+          0.91,
+          0.824,
+          1.445
         ],
         "size": [
-          2.02,
-          2.47,
-          2.495
+          1.684,
+          1.597,
+          2.866
         ]
       },
       "previewPath": "./draxis/previews/018_raintaster.svg",
@@ -3195,31 +3150,26 @@
       "terraforming": "Geological ............. E Atmospheric .......... A Biosphere ............ S",
       "combat": "OFFENSIVE ............ A — Bloom Saturation Burst DEFENSIVE ............ A — Petal Swarm Shell MOBILITY ............ F — Fixed in Bloomcore",
       "tactical": "Its presence marks sacred zones in Drakken-controlled regions. Usually found at the core of Drakken reclaimed systems. Killing one is considered a sin even by defector strains.",
-      "assetBytes": 21328,
-      "sha256": "935f39097cce3650b63ae18dfa2e2c062b106b3d3b8847680ac4be44de5e61c9",
-      "meshCount": 8,
-      "triangleCount": 104,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 167780,
+      "sha256": "5e0d79569f01f965620634e8210e074853daf9c266cc10762b081cdec4152ba1",
+      "meshCount": 22,
+      "triangleCount": 4096,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.829,
-          -1,
-          -0.525
+          -1.231,
+          -0.823,
+          -0.921
         ],
         "max": [
-          1.829,
-          1.37,
-          0.62
+          1.507,
+          0.745,
+          0.945
         ],
         "size": [
-          3.659,
-          2.37,
-          1.145
+          2.739,
+          1.569,
+          1.866
         ]
       },
       "previewPath": "./draxis/previews/020_petalnest.svg",
@@ -3350,31 +3300,26 @@
       "terraforming": "Geological ............. C Atmospheric .......... D Biosphere ............ S",
       "combat": "OFFENSIVE ............ S — Mutation Burst DEFENSIVE ............ B — Reactive Spore Bloom MOBILITY ............ F — Launched, Not Mobile",
       "tactical": "Never used for preservation. Only annihilation and replacement. The Administration used Feralseeds when even Starsilk failed. Has no reset state. Planets infected cannot be “restored”—only overwritten.",
-      "assetBytes": 21336,
-      "sha256": "6979445ddd4675751e1ae9cc9b078777ebe7a2c4f4203591fe5df8149ec30eff",
-      "meshCount": 8,
-      "triangleCount": 104,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 170988,
+      "sha256": "4ae93657159643f6e4be528d9f3e7a32981abe07bea1e697d6f0030d17bfce43",
+      "meshCount": 31,
+      "triangleCount": 3500,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.855,
-          -1,
-          -0.525
+          -1.127,
+          -0.725,
+          -1.094
         ],
         "max": [
-          1.855,
-          1.37,
-          0.62
+          1.4,
+          0.855,
+          1.11
         ],
         "size": [
-          3.71,
-          2.37,
-          1.145
+          2.526,
+          1.58,
+          2.204
         ]
       },
       "previewPath": "./draxis/previews/021_feralseed.svg",
@@ -3507,31 +3452,26 @@
       "terraforming": "Geological ............. A Atmospheric .......... F Biosphere ............ S",
       "combat": "OFFENSIVE ............ A — Trenchfold Crush DEFENSIVE ............ S — Pressure Mantle MOBILITY ............ B — Hadal Surge",
       "tactical": "Used to seize deepwater worlds and ocean moons before surface resistance understands an invasion has begun. Often paired with Brinechoir to ensure that newly awakened seas become chemically exclusive.",
-      "assetBytes": 55876,
-      "sha256": "d7979bfe9cc470d702e673f33d3485e533c63b2263533dbe43dcceb629799896",
-      "meshCount": 14,
-      "triangleCount": 384,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 129392,
+      "sha256": "d5a14852f6ab7373808a8c584c431dabdf9dd9e9e3611d5c0da066f4e15ba997",
+      "meshCount": 17,
+      "triangleCount": 2796,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -0.686,
-          -0.804,
-          -1.893
+          -0.637,
+          -0.381,
+          -1.968
         ],
         "max": [
-          0.846,
-          0.883,
-          2.142
+          0.793,
+          0.815,
+          2.17
         ],
         "size": [
-          1.532,
-          1.688,
-          4.034
+          1.429,
+          1.196,
+          4.137
         ]
       },
       "previewPath": "./draxis/previews/022_abyssoriel.svg",
@@ -3968,31 +3908,26 @@
       "terraforming": "Geological ............. A Atmospheric .......... F Biosphere ............ B",
       "combat": "OFFENSIVE ............ A — Shelf Razor Wake DEFENSIVE ............ B — Breakwater Carapace MOBILITY ............ B — Surfskip Burrow",
       "tactical": "Used before landfall or during long occupation to erase natural borders and redraw them as military thresholds. Frequently deployed with Harborhex to convert those new shorelines into intake organs.",
-      "assetBytes": 55876,
-      "sha256": "5e523ab934daab74f9a4a00dce9aaa503fd57de519d86b0d5b316e7e921dde5c",
-      "meshCount": 14,
-      "triangleCount": 384,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 154420,
+      "sha256": "bd33c8021d38ea18f957db90eed44f57c71b098bde5b839c7fb8fdf1d2b1cf67",
+      "meshCount": 23,
+      "triangleCount": 3356,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -0.686,
-          -0.801,
-          -1.893
+          -0.677,
+          -0.259,
+          -1.865
         ],
         "max": [
-          0.846,
-          0.871,
-          2.142
+          0.841,
+          0.789,
+          2.057
         ],
         "size": [
-          1.532,
-          1.672,
-          4.034
+          1.518,
+          1.048,
+          3.923
         ]
       },
       "previewPath": "./draxis/previews/025_shelfcarver.svg",
@@ -4125,31 +4060,26 @@
       "terraforming": "Geological ............. B Atmospheric .......... A Biosphere ............ A",
       "combat": "OFFENSIVE ............ B — Collapse Thaw Surge DEFENSIVE ............ S — Cryostatic Aegis MOBILITY ............ C — Floe Drift",
       "tactical": "A long-war strain. Best used where surrender is expected to fail across generations. Once Glacierthroat fixes a polar regime, resistance becomes a problem of famine, migration, and time.",
-      "assetBytes": 38496,
-      "sha256": "ddcaa8f88168f56161e3c3628fd786fc23bde02cf06c5d5ce82b641487daeaec",
-      "meshCount": 9,
-      "triangleCount": 252,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 158800,
+      "sha256": "77341acb08ff9529a5aeb57429b4e2e5ee72ed2bfc9f2ee5b761eb13ba372d33",
+      "meshCount": 25,
+      "triangleCount": 3380,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.013,
-          -0.724,
-          -1.893
+          -1.34,
+          -0.407,
+          -1.15
         ],
         "max": [
-          1.246,
-          0.861,
-          2.142
+          1.482,
+          0.831,
+          1.407
         ],
         "size": [
-          2.259,
-          1.585,
-          4.034
+          2.822,
+          1.238,
+          2.558
         ]
       },
       "previewPath": "./draxis/previews/026_glacierthroat.svg",
@@ -4282,31 +4212,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... D Biosphere ............ C",
       "combat": "OFFENSIVE ............ B — Ion Shear Bloom DEFENSIVE ............ A — Dustfield Refraction MOBILITY ............ A — Radiant Drift",
       "tactical": "Used at the pre-planetary scale. Veilcurrent rarely kills directly; it prepares regions of space so fleets, spores, or orbital strains arrive under ideal concealment and material cover.",
-      "assetBytes": 38516,
-      "sha256": "3af6d574106c5b20353f7d1cfaa2ce0491ac4d147d5677e330c0e3320d7498ed",
-      "meshCount": 9,
-      "triangleCount": 252,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 158768,
+      "sha256": "f93797ce32df4ed2b1a8125dee8be5e1d0bf3d28a3bd56fc8b3ad61d7b467347",
+      "meshCount": 24,
+      "triangleCount": 3466,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.013,
-          -0.698,
-          -1.893
+          -1.27,
+          -0.468,
+          -1.285
         ],
         "max": [
-          1.246,
-          0.844,
-          2.142
+          1.435,
+          0.872,
+          1.344
         ],
         "size": [
-          2.259,
-          1.542,
-          4.034
+          2.705,
+          1.341,
+          2.629
         ]
       },
       "previewPath": "./draxis/previews/027_veilcurrent.svg",
@@ -4439,31 +4364,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... C Biosphere ............ B",
       "combat": "OFFENSIVE ............ A — Prominence Spear DEFENSIVE ............ A — Magnetic Coil Mantle MOBILITY ............ S — Corona Slip",
       "tactical": "One of the few strains equally at home in star corona, magnetosphere, and upper atmosphere. Coronaxis is not the executioner of suns, but the cartographer that teaches stars how to fail on command.",
-      "assetBytes": 49536,
-      "sha256": "ae3c9edbfbbaca7d0af1ec1be8f1061d77c8f90444788a54e24ab56732da33c9",
-      "meshCount": 12,
-      "triangleCount": 336,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 166836,
+      "sha256": "cdb13cc260a78dad86aca3292275fd11793de6346fcb1342801844cb424a3ae6",
+      "meshCount": 17,
+      "triangleCount": 4324,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -0.648,
-          -0.783,
-          -1.893
+          -1.054,
+          -1.056,
+          -1.799
         ],
         "max": [
-          0.846,
-          0.874,
-          2.142
+          1.054,
+          1.054,
+          1.926
         ],
         "size": [
-          1.494,
-          1.656,
-          4.034
+          2.109,
+          2.11,
+          3.725
         ]
       },
       "previewPath": "./draxis/previews/028_coronaxis.svg",
@@ -4746,31 +4666,26 @@
       "terraforming": "Geological ............. D Atmospheric .......... F Biosphere ............ B",
       "combat": "OFFENSIVE ............ S — Solar Flare Chain-Strike DEFENSIVE ............ S — Gravity Lens Shell MOBILITY ............ C — Star-Orbit Spiral",
       "tactical": "Rarely leaves orbit. Used to initiate system-wide annihilation macros. Targeting Solnexus directly is suicidal—it is the star. Destroying it ends the sun.",
-      "assetBytes": 44928,
-      "sha256": "505a64684b03f28847acffae7973605a9dc5f9027f5c2a58258eb6265396298c",
-      "meshCount": 11,
-      "triangleCount": 300,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 163908,
+      "sha256": "ce4539aac0934ec21b40bcc2bc49857f36f93285f297d4a7557efc69de7e4e17",
+      "meshCount": 21,
+      "triangleCount": 3864,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -0.664,
-          -0.747,
-          -1.893
+          -0.905,
+          -0.905,
+          -1.998
         ],
         "max": [
-          0.846,
-          0.849,
-          2.142
+          1.061,
+          0.905,
+          2.184
         ],
         "size": [
-          1.51,
-          1.596,
-          4.034
+          1.966,
+          1.811,
+          4.182
         ]
       },
       "previewPath": "./draxis/previews/030_solnexus.svg",
@@ -5351,31 +5266,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... F Biosphere ............ D",
       "combat": "OFFENSIVE ............ A — Antilight Pulse DEFENSIVE ............ S — Blindfield MOBILITY ............ S — Quantum Fold Drift",
       "tactical": "Used for stealth siege ops or macro-forging misdirection. Often deployed just before heliocide to make resistance impossible. Hard to remember once gone.",
-      "assetBytes": 55876,
-      "sha256": "a34ac1d0e7e3b71b1a43281a54d1aa88750a951e7e4d49b05380972fc801173b",
-      "meshCount": 14,
-      "triangleCount": 384,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 147824,
+      "sha256": "386ef9edad507026bfd434ebfaa852b6743861c95a651bdd817346b1ad912c13",
+      "meshCount": 17,
+      "triangleCount": 3494,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -0.686,
-          -0.806,
-          -1.893
+          -0.716,
+          -0.344,
+          -1.822
         ],
         "max": [
-          0.846,
-          0.88,
-          2.142
+          0.901,
+          0.69,
+          2.072
         ],
         "size": [
-          1.532,
-          1.686,
-          4.034
+          1.616,
+          1.034,
+          3.894
         ]
       },
       "previewPath": "./draxis/previews/034_umbrakrael.svg",
@@ -5506,31 +5416,26 @@
       "terraforming": "Geological ............. C Atmospheric .......... C Biosphere ............ B",
       "combat": "OFFENSIVE ............ B — Ashfall Scour DEFENSIVE ............ A — Collapse Cloak MOBILITY ............ B — Ember Drift",
       "tactical": "Used when a world must not be deleted—but must stop living. Causes slow collapse of civil infrastructure, agriculture, and morale. Ghosts follow where it walks.",
-      "assetBytes": 49536,
-      "sha256": "db0311878d538a4bfa49a44a331a62dd553a4240787b6e8f9b50a8f7d15b4d1e",
-      "meshCount": 12,
-      "triangleCount": 336,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 161808,
+      "sha256": "6f2a320035e64a19a9a96d129605f300304c5540c4f7ac8754c8d6a1e3194838",
+      "meshCount": 22,
+      "triangleCount": 3700,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -0.648,
-          -0.782,
-          -1.893
+          -0.721,
+          -0.712,
+          -1.902
         ],
         "max": [
-          0.846,
-          0.875,
-          2.142
+          0.662,
+          0.891,
+          2.031
         ],
         "size": [
-          1.494,
-          1.657,
-          4.034
+          1.383,
+          1.603,
+          3.933
         ]
       },
       "previewPath": "./draxis/previews/035_cinderverge.svg",
@@ -5661,31 +5566,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... F Biosphere ............ S",
       "combat": "OFFENSIVE ............ S — Logic Cascade Annihilation DEFENSIVE ............ S — Anti-Macro Rejection Shell MOBILITY ............ A — Glyph Drift Orbit",
       "tactical": "Wipes planetary histories. Often deployed not to win battles, but to erase legacies. Used during execution of war crimes the Administration wishes never documented.",
-      "assetBytes": 27916,
-      "sha256": "156553241bab8e6b3558b5c2f86abdd4bb2a2643dda61f9419dce352c2450c95",
-      "meshCount": 6,
-      "triangleCount": 312,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 191832,
+      "sha256": "2af373f7fe594fa872223af191493a0ea3f13bcbc431a078615c5ebd7037facb",
+      "meshCount": 27,
+      "triangleCount": 4560,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.59,
-          -1.59,
-          -1.273
+          -0.888,
+          -0.9,
+          -1.182
         ],
         "max": [
-          1.59,
-          1.59,
-          1.319
+          0.888,
+          0.9,
+          1.182
         ],
         "size": [
-          3.18,
-          3.18,
-          2.591
+          1.775,
+          1.801,
+          2.364
         ]
       },
       "previewPath": "./draxis/previews/036_singulararch.svg",
@@ -5970,31 +5870,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... C Biosphere ............ C",
       "combat": "OFFENSIVE ............ A — Arc Lattice Discharge DEFENSIVE ............ B — Load-Shed Barrier MOBILITY ............ B — Conduit Jump",
       "tactical": "A civiformer of control rather than spectacle. Once Gridsaint matures inside a planetary network, resistance becomes measurable in amperage and punishable by darkness.",
-      "assetBytes": 17812,
-      "sha256": "100d069472c18443c6a3f1a0aaa3c574b6203c0b115bf1378b1af4fb3ef2a24b",
-      "meshCount": 6,
-      "triangleCount": 88,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 129244,
+      "sha256": "a2adab7cc86d42291f4b582e0593673d6d72724dd8b6c0dde4a0fb128e36eaae",
+      "meshCount": 26,
+      "triangleCount": 2924,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.08,
-          -0.925,
-          -1.1
+          -0.913,
+          -0.913,
+          -1.362
         ],
         "max": [
-          1.08,
-          1.125,
-          1.17
+          0.913,
+          0.913,
+          1.405
         ],
         "size": [
-          2.16,
-          2.05,
-          2.27
+          1.825,
+          1.825,
+          2.768
         ]
       },
       "previewPath": "./draxis/previews/038_gridsaint.svg",
@@ -6127,31 +6022,26 @@
       "terraforming": "Geological ............. C Atmospheric .......... D Biosphere ............ E",
       "combat": "OFFENSIVE ............ C — Collapse Shear DEFENSIVE ............ A — Faceted Tower Shield MOBILITY ............ D — Scaffold Creep",
       "tactical": "Best used on captured capitals, shrine-cities, and trade hubs. Spiremolt does not erase a metropolis; it teaches it to grow in obedience.",
-      "assetBytes": 17812,
-      "sha256": "949b7266047825aefb26d7a198f1e924da7f9dc58f697260f5dc6c0366525398",
-      "meshCount": 6,
-      "triangleCount": 88,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 99908,
+      "sha256": "989d7c3077836786b566958ca84cbf1bb52c25ca3bb983891520719cec487a93",
+      "meshCount": 27,
+      "triangleCount": 1360,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.08,
-          -0.925,
-          -1.1
+          -0.492,
+          -0.812,
+          -1.641
         ],
         "max": [
-          1.08,
-          1.125,
-          1.17
+          0.492,
+          0.831,
+          1.679
         ],
         "size": [
-          2.16,
-          2.05,
-          2.27
+          0.984,
+          1.642,
+          3.321
         ]
       },
       "previewPath": "./draxis/previews/039_spiremolt.svg",
@@ -6284,31 +6174,26 @@
       "terraforming": "Geological ............. B Atmospheric .......... F Biosphere ............ D",
       "combat": "OFFENSIVE ............ A — Piercing Track Burst DEFENSIVE ............ B — Switchback Deflection MOBILITY ............ A — Linecharge",
       "tactical": "Vital during continental occupation. A world begins to belong to Drakken rule when all meaningful travel starts requiring Drakken geometry.",
-      "assetBytes": 17812,
-      "sha256": "f85c83447515122eafaf648a99c716978f2714e54d145f0a175e9ea5f579d04f",
-      "meshCount": 6,
-      "triangleCount": 88,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 164884,
+      "sha256": "80e1587e9b7441714d7a9446b5969ba0d09434f4b6746265558f70720fd39ca9",
+      "meshCount": 45,
+      "triangleCount": 2868,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.08,
-          -0.925,
-          -1.1
+          -0.828,
+          -0.875,
+          -1.591
         ],
         "max": [
-          1.08,
-          1.125,
-          1.17
+          0.793,
+          0.887,
+          1.629
         ],
         "size": [
-          2.16,
-          2.05,
-          2.27
+          1.62,
+          1.762,
+          3.22
         ]
       },
       "previewPath": "./draxis/previews/040_roadthorn.svg",
@@ -6441,31 +6326,26 @@
       "terraforming": "Geological ............. E Atmospheric .......... F Biosphere ............ B",
       "combat": "OFFENSIVE ............ C — Census Collapse Pulse DEFENSIVE ............ A — Wardshell MOBILITY ............ D — District Crawl",
       "tactical": "Habitarch is rarely deployed early because its work presumes victory. Once active, it makes rebellion inefficient by breaking social continuity and relocating every useful body into planned dependence.",
-      "assetBytes": 17812,
-      "sha256": "9e483f130a7d2b5da2f067617532f25284f30bd80ace2ad3c501b83eadfbfc92",
-      "meshCount": 6,
-      "triangleCount": 88,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 64728,
+      "sha256": "ea20a23996dfb94797b86d5f35660eed35e4fb82f57a47745ac6096ed0eb1928",
+      "meshCount": 10,
+      "triangleCount": 1356,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.08,
-          -0.925,
-          -1.1
+          -0.687,
+          -0.286,
+          -1.438
         ],
         "max": [
-          1.08,
-          1.125,
-          1.17
+          0.687,
+          0.765,
+          1.499
         ],
         "size": [
-          2.16,
-          2.05,
-          2.27
+          1.375,
+          1.05,
+          2.938
         ]
       },
       "previewPath": "./draxis/previews/041_habitarch.svg",
@@ -6598,31 +6478,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... F Biosphere ............ C",
       "combat": "OFFENSIVE ............ B — Writ Erasure Surge DEFENSIVE ............ B — Filing Swarm Screen MOBILITY ............ C — Catalog Stalk",
       "tactical": "Often mistaken for a support organism until too late. Worlds do not recover easily from Archivore deployment, because even victorious survivors may inherit only the occupation’s version of what occurred.",
-      "assetBytes": 17812,
-      "sha256": "3fbcea505eb357e11b401b81a44c207d05ecec7a5f743ebc5a899224b5ba6772",
-      "meshCount": 6,
-      "triangleCount": 88,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 87388,
+      "sha256": "7eeb0a382b64350669313342359e3f187ba9823fa7b351646e50a9da392510a9",
+      "meshCount": 22,
+      "triangleCount": 1436,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.08,
-          -0.925,
-          -1.1
+          -0.476,
+          -0.197,
+          -1.608
         ],
         "max": [
-          1.08,
-          1.125,
-          1.17
+          0.476,
+          0.85,
+          1.645
         ],
         "size": [
-          2.16,
-          2.05,
-          2.27
+          0.952,
+          1.047,
+          3.253
         ]
       },
       "previewPath": "./draxis/previews/042_archivore.svg",
@@ -7207,31 +7082,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... D Biosphere ............ B",
       "combat": "OFFENSIVE ............ C — Recurrence Shock DEFENSIVE ............ A — Cycle Shelter MOBILITY ............ D — Processional Roll",
       "tactical": "Slow but profound. Calendarion is favored where direct extermination is wasteful and long generational drift is preferable. Under its influence, a culture begins surrendering on anniversaries it does not remember inventing.",
-      "assetBytes": 21332,
-      "sha256": "cb7847efec3f27ee6e3770d38b2a8d996899beb61276b7546535c95e0d0aa824",
-      "meshCount": 8,
-      "triangleCount": 104,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 215844,
+      "sha256": "c658fdcc7421c06cfcf2676a72e4da754f1b524141aa24f7d3f5f7e5d63bf995",
+      "meshCount": 42,
+      "triangleCount": 4528,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.75,
-          -1,
-          -0.525
+          -1.191,
+          -0.983,
+          -1.007
         ],
         "max": [
-          1.75,
-          1.37,
-          0.62
+          1.48,
+          0.983,
+          1.039
         ],
         "size": [
-          3.5,
-          2.37,
-          1.145
+          2.671,
+          1.967,
+          2.045
         ]
       },
       "previewPath": "./draxis/previews/046_calendarion.svg",
@@ -7362,31 +7232,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... E Biosphere ............ A",
       "combat": "OFFENSIVE ............ B — Night Terror Bloom DEFENSIVE ............ B — Slumber Veil MOBILITY ............ C — Somnic Drift",
       "tactical": "A terrifying stabilizer for occupied worlds. Dreamtaxon succeeds where propaganda fails because its messages arrive before the waking mind can raise a defense.",
-      "assetBytes": 46648,
-      "sha256": "3469f775ccebc1a94261cb08a09af3551288c1e19a8e7d36525e31229f515d70",
-      "meshCount": 7,
-      "triangleCount": 1284,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 217028,
+      "sha256": "0b7aab9551659861e89a90fb3d6b854cd66586b6e547a33d0de1d968323cd818",
+      "meshCount": 37,
+      "triangleCount": 5000,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.321,
-          -1.786,
-          -0.55
+          -0.991,
+          -1.664,
+          -0.96
         ],
         "max": [
-          1.321,
-          2.501,
-          0.55
+          1.049,
+          1.671,
+          0.37
         ],
         "size": [
-          2.641,
-          4.286,
-          1.1
+          2.04,
+          3.335,
+          1.33
         ]
       },
       "previewPath": "./draxis/previews/047_dreamtaxon.svg",
@@ -7517,31 +7382,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... F Biosphere ............ B",
       "combat": "OFFENSIVE ............ A — Decree Null Pulse DEFENSIVE ............ A — Audience Veil MOBILITY ............ B — Courtstep",
       "tactical": "Most useful before invasion or immediately after decapitation strikes. Crownmute prevents heroic consolidation by ensuring that every possible successor sounds counterfeit the moment they speak.",
-      "assetBytes": 21336,
-      "sha256": "053c139ace114f2a6fc768e5e12d8d07dac57c505737236d2fb6206566a112ec",
-      "meshCount": 8,
-      "triangleCount": 104,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 233744,
+      "sha256": "afea3ba810464ce03998d057d6b1a3831bac4652b84c23aeec533a9c8effec46",
+      "meshCount": 41,
+      "triangleCount": 5516,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.955,
-          -1,
-          -0.525
+          -1.633,
+          -0.844,
+          -1.163
         ],
         "max": [
-          1.955,
-          1.37,
-          0.62
+          1.921,
+          0.884,
+          1.173
         ],
         "size": [
-          3.91,
-          2.37,
-          1.145
+          3.554,
+          1.729,
+          2.336
         ]
       },
       "previewPath": "./draxis/previews/048_crownmute.svg",
@@ -7672,31 +7532,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... D Biosphere ............ B",
       "combat": "OFFENSIVE ............ B — Resonance Mandate DEFENSIVE ............ A — Chorister Shell MOBILITY ............ C — Processional Hover",
       "tactical": "Ideal for stabilizing newly conquered populations that remain spiritually or politically volatile. Hymnlock does not merely pacify crowds; it teaches them to participate in their own alignment.",
-      "assetBytes": 21340,
-      "sha256": "e62a90a7c0fed1144e32785ef4abbfb9180a32f524ed3e50f933f78854643309",
-      "meshCount": 8,
-      "triangleCount": 104,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 205416,
+      "sha256": "9ffea362c1fd549abff938f619d6836b0c8b4c4bbfd75b8720d49324d1556593",
+      "meshCount": 38,
+      "triangleCount": 4514,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.824,
-          -1,
-          -0.525
+          -1.494,
+          -0.877,
+          -1.033
         ],
         "max": [
-          1.824,
-          1.37,
-          0.62
+          1.856,
+          0.891,
+          0.939
         ],
         "size": [
-          3.648,
-          2.37,
-          1.145
+          3.35,
+          1.769,
+          1.973
         ]
       },
       "previewPath": "./draxis/previews/049_hymnlock.svg",
@@ -7827,31 +7682,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... F Biosphere ............ A",
       "combat": "OFFENSIVE ............ A — Grief Reversal Wave DEFENSIVE ............ S — Reliquary Mist MOBILITY ............ C — Funeral Drift",
       "tactical": "One of the cruelest long-war strains in the archive. Its victories are often invisible to outsiders because nothing collapses immediately; instead, descendants inherit the occupier’s version of whom to mourn.",
-      "assetBytes": 39208,
-      "sha256": "dcd836de43b312e875aa121d2bbdd3baa2501905e3c7868dbdfc6c7fcfbc9278",
-      "meshCount": 6,
-      "triangleCount": 1032,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 200776,
+      "sha256": "3bf8c1a618c4cf90138d2d6f960320b59e44edb60dceac4485b525ece26ae428",
+      "meshCount": 23,
+      "triangleCount": 5348,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.054,
-          -1.752,
-          -0.55
+          -0.994,
+          -1.659,
+          -0.963
         ],
         "max": [
-          1.054,
-          2.238,
-          0.55
+          0.994,
+          1.667,
+          0.791
         ],
         "size": [
-          2.108,
-          3.99,
-          1.1
+          1.988,
+          3.326,
+          1.753
         ]
       },
       "previewPath": "./draxis/previews/050_memorialvein.svg",
@@ -7980,31 +7830,26 @@
       "terraforming": "Geological ............. E Atmospheric .......... F Biosphere ............ B",
       "combat": "OFFENSIVE ............ B — Procession Fever DEFENSIVE ............ A — Relic Veil MOBILITY ............ B — Waypath Stride",
       "tactical": "Shrinehunger is devastating in occupied religious worlds and equally effective in secular ones once it has manufactured its own holy routes. Armies, markets, and families all begin to orbit the same places whether they wish to or not.",
-      "assetBytes": 46664,
-      "sha256": "4e6e903ae31168e0a6d5936d916a23309cd4273d887732ffbdd8137d3e9ed385",
-      "meshCount": 7,
-      "triangleCount": 1284,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 264716,
+      "sha256": "7d48c9146cfdba4178dd6f5f5a4e09070d173bb150b8e9f0dcf4d6361b9be305",
+      "meshCount": 47,
+      "triangleCount": 6104,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.31,
-          -1.784,
-          -0.55
+          -1.088,
+          -1.512,
+          -0.961
         ],
         "max": [
-          1.31,
-          2.49,
-          0.55
+          1.088,
+          1.529,
+          0.751
         ],
         "size": [
-          2.62,
-          4.274,
-          1.1
+          2.177,
+          3.042,
+          1.712
         ]
       },
       "previewPath": "./draxis/previews/051_shrinehunger.svg",
@@ -8135,31 +7980,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... F Biosphere ............ F",
       "combat": "OFFENSIVE ............ S — [REDACTED] DEFENSIVE ............ A — Perceptual Null Zone MOBILITY ............ C — Glitchstep Drift",
       "tactical": "Unofficially banned even by the Administration. When deployed, it must be followed by a total macro-reset or cleansing Singularch event. It wins not by killing—but by unexisting resistance.",
-      "assetBytes": 39204,
-      "sha256": "9910427277ce09d39f43fb71b48456ece06d64e61f362435d90329b347b7c60a",
-      "meshCount": 6,
-      "triangleCount": 1032,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 207336,
+      "sha256": "9d3d2fe041be0d74138fa05d56758182eddcd25409f507455436ccb5ae13442d",
+      "meshCount": 28,
+      "triangleCount": 5258,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.148,
-          -1.767,
-          -0.55
+          -1.181,
+          -1.672,
+          -0.72
         ],
         "max": [
-          1.148,
-          2.331,
-          0.55
+          1.181,
+          1.681,
+          0.436
         ],
         "size": [
-          2.296,
-          4.097,
-          1.1
+          2.362,
+          3.353,
+          1.156
         ]
       },
       "previewPath": "./draxis/previews/052_redacted_grin.svg",
@@ -8290,31 +8130,26 @@
       "terraforming": "Geological ............. C Atmospheric .......... D Biosphere ............ E",
       "combat": "OFFENSIVE ............ A — Loopquake Strike DEFENSIVE ............ B — Temporal Rewind Frame MOBILITY ............ A — Flickerstride",
       "tactical": "Causes severe disorientation in planetary defenders. Best used during siege to trap armies in non-resolving conflicts. Has triggered mutinies in six recorded systems.",
-      "assetBytes": 44932,
-      "sha256": "f6171230d89260a2f1a2b0243c9a65532395b8ad85a0dc37d4b8ab939720fc31",
-      "meshCount": 11,
-      "triangleCount": 300,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 166656,
+      "sha256": "d84bd43392ea73948d729b39e23ccb7174fcc2f5e513850ce91ad37202fdf145",
+      "meshCount": 20,
+      "triangleCount": 4022,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -0.967,
-          -0.734,
-          -1.893
+          -1.477,
+          -0.44,
+          -1.547
         ],
         "max": [
-          1.246,
-          0.855,
-          2.142
+          1.585,
+          0.849,
+          1.53
         ],
         "size": [
-          2.213,
-          1.589,
-          4.034
+          3.062,
+          1.289,
+          3.077
         ]
       },
       "previewPath": "./draxis/previews/053_spinal_loop.svg",
@@ -8443,31 +8278,26 @@
       "terraforming": "Geological ............. E Atmospheric .......... B Biosphere ............ A",
       "combat": "OFFENSIVE ............ C — Recursive Spawnstorm DEFENSIVE ............ A — Regression Membrane MOBILITY ............ D — Anchored Womb Core",
       "tactical": "Unreliable as ally or weapon. Sometimes stabilizes cities. Sometimes eats them. Can overwrite entire survival domes with safer versions of themselves. Those inside rarely notice.",
-      "assetBytes": 55880,
-      "sha256": "b8d829b175f66314b99e14b8d0867b2427119606d0b82fd462ed3b9d1bf8c522",
-      "meshCount": 14,
-      "triangleCount": 384,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 140700,
+      "sha256": "a30003ee0bc8c1e5163a4652a41178214867eaf5e37e15bc0d257c1635c54064",
+      "meshCount": 16,
+      "triangleCount": 3340,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.086,
-          -0.801,
-          -1.893
+          -1.265,
+          -0.425,
+          -1.089
         ],
         "max": [
-          1.246,
-          0.886,
-          2.142
+          1.411,
+          0.869,
+          1.345
         ],
         "size": [
-          2.332,
-          1.687,
-          4.034
+          2.675,
+          1.293,
+          2.435
         ]
       },
       "previewPath": "./draxis/previews/054_cradle_exe.svg",
@@ -8598,31 +8428,26 @@
       "terraforming": "Geological ............. D Atmospheric .......... D Biosphere ............ F",
       "combat": "OFFENSIVE ............ A — Phase Maul DEFENSIVE ............ B — Audiowarp Cloak MOBILITY ............ S — Dislocation Surge",
       "tactical": "Impossible to trap, unpredictable to aim. Can teleport unintentionally. Sometimes eats allies. Often used as a final deterrent—release it and leave. It may forget who sent it.",
-      "assetBytes": 49540,
-      "sha256": "ad380c349987dc0df1cc5f7be2b492fe673b57b8c295ebcfaac236f9611bf7ae",
-      "meshCount": 12,
-      "triangleCount": 336,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 187132,
+      "sha256": "2d10a93ae3022f4967135c0d2d6aa5588b4517a3679df292f60a6626569cd1e6",
+      "meshCount": 36,
+      "triangleCount": 3828,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.009,
-          -0.783,
-          -1.893
+          -1.295,
+          -0.557,
+          -1.385
         ],
         "max": [
-          1.246,
-          0.867,
-          2.142
+          1.436,
+          0.76,
+          1.366
         ],
         "size": [
-          2.255,
-          1.65,
-          4.034
+          2.732,
+          1.317,
+          2.751
         ]
       },
       "previewPath": "./draxis/previews/055_foldhowl.svg",
@@ -8753,31 +8578,26 @@
       "terraforming": "Geological ............. F Atmospheric .......... D Biosphere ............ S",
       "combat": "OFFENSIVE ............ S — Conceptual Infection DEFENSIVE ............ S — Semantic Drift MOBILITY ............ A — Viral Jump",
       "tactical": "Can fracture planetary allegiance by whisper alone. Not directly deployed—it is leaked. Most commonly used to destabilize non-Drakken pantheons.",
-      "assetBytes": 46668,
-      "sha256": "b2b13bca0a7d68b01d58256e1d48ae194b07250f68f7822d09e2525f1b7c7539",
-      "meshCount": 7,
-      "triangleCount": 1284,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 232000,
+      "sha256": "f29c2c9d7f3e6e7a6fe9f5eeb11ea56edaee891830f173f4402b63c247eb384a",
+      "meshCount": 34,
+      "triangleCount": 5758,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.336,
-          -1.787,
-          -0.55
+          -1.074,
+          -1.349,
+          -0.598
         ],
         "max": [
-          1.336,
-          2.515,
-          0.55
+          1.074,
+          1.353,
+          0.409
         ],
         "size": [
-          2.671,
-          4.303,
-          1.1
+          2.147,
+          2.702,
+          1.007
         ]
       },
       "previewPath": "./draxis/previews/056_manifest_discord.svg",
@@ -8908,31 +8728,26 @@
       "terraforming": "Geological ............. D Atmospheric .......... D Biosphere ............ B",
       "combat": "OFFENSIVE ............ A — Macro Reversal Lance DEFENSIVE ............ C — Denial Aegis MOBILITY ............ B — Hoverloop",
       "tactical": "Used during wars against divine factions. Its presence causes ritual feedback and theological disarray. Faith collapses in its shadow.",
-      "assetBytes": 38516,
-      "sha256": "1edb162328ae5ca016c140a22fbe18fa8dbfa923cc2ad9c3213941c73225962c",
-      "meshCount": 9,
-      "triangleCount": 252,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 231768,
+      "sha256": "6530dabd382483258a4aa24fd46bfee420ddfb94e9434f2f7314ea95492928c8",
+      "meshCount": 35,
+      "triangleCount": 5678,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.013,
-          -0.686,
-          -1.893
+          -1.482,
+          -1.009,
+          -1.598
         ],
         "max": [
-          1.246,
-          0.849,
-          2.142
+          1.577,
+          0.764,
+          1.529
         ],
         "size": [
-          2.259,
-          1.535,
-          4.034
+          3.06,
+          1.773,
+          3.127
         ]
       },
       "previewPath": "./draxis/previews/057_gloryfail.svg",
@@ -9063,31 +8878,26 @@
       "terraforming": "Geological ............. C Atmospheric .......... C Biosphere ............ B",
       "combat": "OFFENSIVE ............ A — Overwrite Salvo DEFENSIVE ............ S — Redundant Fortress Stack MOBILITY ............ D — Trudge Deploy",
       "tactical": "Best for planetary lockdown. Considered a permanent fixture post-deployment. Often becomes an urban center in enemy territory after siege ends. No one knows who lives there later.",
-      "assetBytes": 39200,
-      "sha256": "bfed66366b90a0ada4ab914e17d332e3b291cb4166d7097c9eb7ad0ada763af5",
-      "meshCount": 6,
-      "triangleCount": 1032,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 229768,
+      "sha256": "b9ade08c91e0c1c306ad1844f013f162a8092d96758de3e65565f047f97c2ee6",
+      "meshCount": 36,
+      "triangleCount": 5534,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.057,
-          -1.753,
-          -0.55
+          -1.095,
+          -1.641,
+          -0.787
         ],
         "max": [
-          1.057,
-          2.241,
-          0.55
+          1.095,
+          1.645,
+          0.497
         ],
         "size": [
-          2.114,
-          3.994,
-          1.1
+          2.19,
+          3.286,
+          1.284
         ]
       },
       "previewPath": "./draxis/previews/058_viral_bastion.svg",
@@ -9202,31 +9012,26 @@
       "terraforming": "Geological ............. S Atmospheric .......... S Biosphere ............ S",
       "combat": "OFFENSIVE ............ S — Codepulse Genesis Burst DEFENSIVE ............ S — Ovum Halo / Temporal Aegis MOBILITY ............ F — Fixed in Aureal Nebula (never leaves)",
       "tactical": "Mother remains anchored in the Aureal Nebula—she has never departed her stellar nursery. Drakken fleets rally at her node for hive-mind synchronization. Though her presence can reset macrofields and decompile weapons, she is never “deployed” like other Drakken. Her emergence is a cosmic event—no confirmed engagement has ended in victory when she appears.",
-      "assetBytes": 78500,
-      "sha256": "393e869a924dc834842bc3811811b10772f9765351053fe3e676ad54f91c3f4e",
-      "meshCount": 22,
-      "triangleCount": 948,
-      "embeddedAnimations": [
-        "idle",
-        "transit",
-        "prepare",
-        "action"
-      ],
+      "assetBytes": 177224,
+      "sha256": "02f5bc4db2b839ed1b01cf5a2c146909cacafa0bdf36304e0d7dfbc4c7985628",
+      "meshCount": 20,
+      "triangleCount": 4424,
+      "embeddedAnimations": [],
       "bounds": {
         "min": [
-          -1.77,
-          -1.77,
-          -1.64
+          -0.875,
+          -0.801,
+          -1.143
         ],
         "max": [
-          1.77,
-          1.77,
-          1.545
+          0.875,
+          0.801,
+          1.143
         ],
         "size": [
-          3.54,
-          3.54,
-          3.185
+          1.75,
+          1.601,
+          2.287
         ]
       },
       "previewPath": "./draxis/previews/mother.svg",

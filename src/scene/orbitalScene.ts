@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { createFiniteGuardPass } from '../visual/finiteGuard';
+import { createLensingPass, projectLens, type ScreenLens } from '../visual/lensingPass';
+import { createZodiacalBand } from '../visual/scaleAndDepth';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -7,6 +10,19 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { createCinematicGradePass } from './cinematicGradePass';
 import { PLANET_RADIUS, RING_RADIUS, SEGMENT_COUNT } from '../sim/types';
+import { StellarLightRig } from '../visual/lightRig';
+import { getSoftGlowTexture } from '../visual/renderBudget';
+import { PlanetaryMemory, createMemoryUniforms, injectPlanetaryMemory, memoryKindForEffect } from '../visual/planetaryMemory';
+import { createScatteringAtmosphere, setAtmosphereQuality, type ScatteringAtmosphere } from '../visual/atmosphere';
+
+/** Fallenstar Prime's natural sky before the invasion converts it. */
+const PRIME_SKY = new THREE.Color(0.32, 0.6, 1.0);
+const PRIME_CONVERTED_SKY = new THREE.Color(0.62, 0.95, 0.42);
+import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
+import { EnvironmentField, setActiveEnvironmentField, type FieldSource } from '../visual/environmentField';
+import { applyMaterialStandard, materialFamilyFor } from '../visual/materialStandard';
+import { setDrakkenMaterialHook } from './drakkenMeshes';
+import { getDraxisEntry } from '../draxis/draxisRegistry';
 import { OrbitalConstructionEngine } from '../sim/engine';
 import { CameraMode, computeCameraTargetPose } from './cameraState';
 import {
@@ -34,6 +50,19 @@ const SUN_DIR = new THREE.Vector3(48, 9, -18).normalize();
 export class OrbitalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
+  public readonly lightRig = new StellarLightRig();
+  private readonly lensingPass = createLensingPass();
+  private primeAtmosphere!: ScatteringAtmosphere;
+  /** Planetary Memory: Fallenstar Prime records where and how it was worked. */
+  public readonly primeMemory = new PlanetaryMemory();
+  private readonly primeMemoryUniforms = createMemoryUniforms(this.primeMemory);
+  private readonly events = new SpatialEventBus();
+  public readonly field = new EnvironmentField(303, 0.2, 0.04);
+  private readonly trauma = new CameraTrauma(0.35, 0.012, 0.8);
+  private lastActiveGroup: number | null = null;
+  private lastAnchored = false;
+  private envRebuiltAt = -Infinity;
+  private readonly tmpMoonPos = new THREE.Vector3();
   private readonly bloomPass: UnrealBloomPass;
   private readonly cinematicGradePass: ShaderPass;
   private readonly starfieldMat!: THREE.ShaderMaterial;
@@ -88,7 +117,7 @@ export class OrbitalScene {
 
   private readonly desiredPos = new THREE.Vector3(8, 15, 46);
   private readonly desiredLookAt = new THREE.Vector3(0, 0, 0);
-  private readonly envRenderTarget: THREE.WebGLRenderTarget;
+  private envRenderTarget: THREE.WebGLRenderTarget;
 
   private readonly callbacks: SceneSelectionCallbacks;
 
@@ -109,8 +138,17 @@ export class OrbitalScene {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x020308);
-    this.envRenderTarget = this.createSpaceEnvironmentMap();
+    // Shared Light and Matter: The Unfallen Star at the origin drives eclipses, emitter light
+    // and a reflection environment built from its real direction.
+    this.lightRig.setStars([{ position: new THREE.Vector3(), color: new THREE.Color(0xfff1dc), radius: 18, intensity: 1.0 }]);
+    this.envRenderTarget = this.lightRig.buildEnvironment(this.renderer, SUN_DIR.clone().multiplyScalar(-120))!;
     this.scene.environment = this.envRenderTarget.texture;
+    setDrakkenMaterialHook((root, strainId) => {
+      const entry = getDraxisEntry(strainId);
+      const channels = applyMaterialStandard(root, materialFamilyFor(entry?.family, entry?.visualContract?.materials));
+      this.lightRig.injectIntoTree(root);
+      return channels;
+    });
 
     const aspect = w / h;
     this.camera = new THREE.PerspectiveCamera(44, aspect, 0.2, 2600);
@@ -130,6 +168,8 @@ export class OrbitalScene {
     // Post-processing: Restrained HDR Bloom + Filmic Observatory Grade + OutputPass
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(createFiniteGuardPass());
+    this.composer.addPass(this.lensingPass);
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.56, 0.85);
     this.composer.addPass(this.bloomPass);
     this.cinematicGradePass = createCinematicGradePass();
@@ -286,6 +326,8 @@ export class OrbitalScene {
       envMapIntensity: 0.08,
     });
     applyRingShadowHook(planetMat, 'planet-ring-shadow-v2');
+    this.lightRig.injectInto(planetMat);
+    injectPlanetaryMemory(planetMat, this.primeMemoryUniforms);
     this.planetMesh = new THREE.Mesh(planetGeo, planetMat);
     this.planetMesh.castShadow = true;
     this.planetMesh.receiveShadow = true;
@@ -330,7 +372,7 @@ export class OrbitalScene {
           vec4 city = texture2D(uCityMap, vUv);
           if (city.a < 0.01) discard;
           float ndotl = dot(normalize(vWorldNormal), normalize(uSunDir));
-          float nightMask = smoothstep(0.08, -0.24, ndotl);
+          float nightMask = (1.0 - smoothstep(-0.24, 0.08, ndotl));
           float extinguishEdge = 1.0 - uSurvivalRatio;
           float alive = smoothstep(extinguishEdge - 0.08, extinguishEdge + 0.08, city.a) * smoothstep(0.0, 0.08, uSurvivalRatio);
           vec3 col = city.rgb * nightMask * alive * 2.1;
@@ -405,7 +447,7 @@ export class OrbitalScene {
           float cloud = texture2D(uStormMap, vUv).a;
           if (cloud < 0.62) discard;
           float ndotl = dot(normalize(vWorldNormal), normalize(uSunDir));
-          float nightSide = smoothstep(0.12, -0.25, ndotl);
+          float nightSide = (1.0 - smoothstep(-0.25, 0.12, ndotl));
           if (nightSide < 0.05) discard;
           vec2 cell = floor(vUv * vec2(36.0, 18.0));
           float bucket = floor(uTime * 4.5);
@@ -473,7 +515,9 @@ export class OrbitalScene {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.planetGroup.add(new THREE.Mesh(frontAtmoGeo, this.frontAtmoMat));
+    // Replaced by the shared single-scattering atmosphere (Visual Proposal #3); kept unattached
+    // so legacy uniform updates stay harmless.
+    frontAtmoGeo.dispose();
 
     // Outer BackSide atmospheric limb halo (strictly on sunlit limb, no cartoon blue night outline)
     const atmoGeo = new THREE.SphereGeometry(PLANET_RADIUS + 0.34, 48, 36);
@@ -508,7 +552,16 @@ export class OrbitalScene {
       side: THREE.BackSide,
       depthWrite: false,
     });
-    this.planetGroup.add(new THREE.Mesh(atmoGeo, this.backAtmoMat));
+    atmoGeo.dispose();
+    this.primeAtmosphere = createScatteringAtmosphere({
+      planetRadius: PLANET_RADIUS,
+      atmosphereRadius: PLANET_RADIUS + 0.34,
+      color: PRIME_SKY,
+      density: 1.0,
+      haze: 0.2,
+      rig: this.lightRig,
+    });
+    this.primeSystemGroup.add(this.primeAtmosphere.mesh);
 
     this.primeSystemGroup.add(this.planetGroup);
 
@@ -525,6 +578,7 @@ export class OrbitalScene {
       metalness: 0.04,
       envMapIntensity: 0.0,
     });
+    this.lightRig.injectInto(moonMat);
     this.moonMesh = new THREE.Mesh(moonGeo, moonMat);
     this.moonMesh.castShadow = true;
     this.moonMesh.receiveShadow = true;
@@ -541,34 +595,13 @@ export class OrbitalScene {
 
     this.systemScene = new SystemScene();
     this.scene.add(this.systemScene.group);
+    this.systemScene.attachAtmospheres(this.lightRig);
+    // Real Distance: the system's dust plane catches forward-scattered starlight.
+    this.scene.add(createZodiacalBand(340, this.lightRig, this.field));
 
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('resize', this.onResize);
-  }
-
-  private createSpaceEnvironmentMap(): THREE.WebGLRenderTarget {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x05070e);
-
-    const sunDisc = new THREE.Mesh(
-      new THREE.SphereGeometry(4.5, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xfff6e4 }),
-    );
-    sunDisc.position.copy(SUN_DIR).multiplyScalar(30);
-    envScene.add(sunDisc);
-
-    const rimPanel = new THREE.Mesh(
-      new THREE.SphereGeometry(8, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0x1c3052 }),
-    );
-    rimPanel.position.copy(SUN_DIR).multiplyScalar(-30);
-    envScene.add(rimPanel);
-
-    const rt = pmrem.fromScene(envScene, 0.04);
-    pmrem.dispose();
-    return rt;
   }
 
   private createStarfield(): THREE.Points {
@@ -688,7 +721,8 @@ export class OrbitalScene {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const mat = new THREE.PointsMaterial({
-      size: 0.16,
+      map: getSoftGlowTexture(), // soft round dust instead of hard squares
+      size: 0.22,
       vertexColors: true,
       transparent: true,
       opacity: 0.38,
@@ -746,6 +780,147 @@ export class OrbitalScene {
     await this.systemScene.swapDrakkenAsset(strainId, assetId);
   }
 
+  /** Occluders (Prime, its moon), active Drakken emitters, and a throttled reflection rebuild. */
+  private syncLightRig(engine: OrbitalConstructionEngine): void {
+    this.moonMesh.getWorldPosition(this.tmpMoonPos);
+    this.lightRig.setOccluders([
+      { center: this.tmpPrimePos.clone(), radius: PLANET_RADIUS },
+      { center: this.tmpMoonPos.clone(), radius: 2.1 },
+    ]);
+    this.systemScene.submitLightEmitters(this.lightRig, engine.campaign);
+    this.lightRig.commitEmitters();
+    const now = performance.now();
+    if (now - this.envRebuiltAt > 2000) {
+      this.envRebuiltAt = now;
+      const rt = this.lightRig.buildEnvironment(this.renderer, this.tmpPrimePos, this.envRenderTarget);
+      if (rt) {
+        this.envRenderTarget.dispose();
+        this.envRenderTarget = rt;
+        this.scene.environment = rt.texture;
+      }
+    }
+  }
+
+  /** Working Drakken leave persistent marks exactly where they touch Prime. */
+  private recordPrimeMemory(engine: OrbitalConstructionEngine, dt: number): void {
+    if (dt > 0) {
+      this.planetMesh.updateMatrixWorld();
+      for (const unit of engine.campaign.units) {
+        if (unit.targetBodyId !== 'fallenstar_prime') continue;
+        if (unit.activityState !== 'active' && unit.activityState !== 'transferring') continue;
+        const local = this.planetMesh.worldToLocal(new THREE.Vector3(unit.position.x, unit.position.y, unit.position.z));
+        if (local.lengthSq() < 1e-6) continue;
+        const { lat, lon } = PlanetaryMemory.toLatLon(local);
+        const kind = memoryKindForEffect(getDraxisEntry(unit.id)?.effectProfile?.kind);
+        this.primeMemory.deposit(lat, lon, kind, dt * 0.05, kind === 'fracture' ? 0.3 : 0.45);
+      }
+    }
+    this.primeMemory.bake(engine.timeElapsed);
+  }
+
+  /** Canon happenings published on the shared event bus (Cause & Consequence). */
+  private stepEvents(engine: OrbitalConstructionEngine, dt: number): void {
+    const group = engine.campaign.activeGroup;
+    if (group !== this.lastActiveGroup) {
+      if (this.lastActiveGroup !== null && group > this.lastActiveGroup) {
+        // A new invasion wave announces itself from deep space beyond Prime.
+        this.events.publish({
+          type: 'group_arrival',
+          origin: this.tmpPrimePos.clone().addScaledVector(this.tmpSunDir, -38),
+          energy: 0.45,
+          radius: 14,
+          propagationSpeed: 26,
+          color: '#9fc4ff',
+        });
+      }
+      this.lastActiveGroup = group;
+    }
+    const anchored = engine.isRingthroatAnchored();
+    if (anchored && !this.lastAnchored) {
+      this.events.publish({
+        type: 'ring_anchor',
+        origin: this.tmpPrimePos.clone(),
+        energy: 0.7,
+        radius: PLANET_RADIUS * 2.2,
+        propagationSpeed: 14,
+        color: '#ff3b45',
+      });
+      // The anchor tears a deep fracture into the crust beneath Ringthroat.
+      const rt = engine.campaign.units.find((u) => u.id === '029_ringthroat');
+      if (rt) {
+        const local = this.planetMesh.worldToLocal(new THREE.Vector3(rt.position.x, rt.position.y, rt.position.z));
+        const { lat, lon } = PlanetaryMemory.toLatLon(local);
+        this.primeMemory.deposit(lat, lon, 'fracture', 1.2, 0.45);
+      }
+    }
+    this.lastAnchored = anchored;
+
+    this.events.step(dt);
+    this.trauma.step(dt);
+    // The Flux Field: stellar outflow, Prime's well, working vortex Drakken, event fronts.
+    const sources: FieldSource[] = [
+      { kind: 'outflow', position: new THREE.Vector3(), strength: 1.4, radius: 30 },
+      { kind: 'well', position: this.tmpPrimePos.clone(), strength: 0.5, radius: PLANET_RADIUS * 3 },
+      ...this.systemScene.collectVortexSources(engine.campaign),
+    ];
+    this.field.setTime(engine.timeElapsed);
+    this.field.setSourcesWithEvents(sources, this.events);
+    setActiveEnvironmentField(this.field);
+    let lead: SpatialEvent | null = null;
+    let leadStrength = 0;
+    const now = this.events.now();
+    for (const e of this.events.active()) {
+      this.trauma.atLeast(this.events.intensityAt(e, this.camera.position) * 0.45);
+      const since = now - e.t0 - releaseTime(e.envelope);
+      if (since < 0) continue;
+      const strength = e.energy * Math.exp(-since / Math.max(0.3, e.envelope.aftermath * 0.35));
+      if (strength > leadStrength) {
+        lead = e;
+        leadStrength = strength;
+      }
+    }
+    if (lead) this.lightRig.setWave(lead.origin, this.events.frontRadius(lead), lead.radius * 0.4, lead.color, leadStrength * 0.6);
+    else this.lightRig.setWave(this.tmpPrimePos, 0, 0, 0x000000, 0);
+  }
+
+  public getEventBus(): SpatialEventBus {
+    return this.events;
+  }
+
+  /** Quality tier → local emitter budget. */
+  public setLightQuality(presetId: string): void {
+    this.lightRig.setQuality(presetId);
+    setAtmosphereQuality(presetId);
+  }
+
+  /** Perf/visual triage: show or hide every object with the given name. Returns the count. */
+  public setNamedVisible(name: string, visible: boolean): number {
+    let n = 0;
+    this.scene.traverse((o) => {
+      if (o.name === name) {
+        o.visible = visible;
+        n++;
+      }
+    });
+    return n;
+  }
+
+  /** Visible renderable objects grouped by top-level scene child (perf triage). */
+  public getDrawBreakdown(maxDepth = 2): Record<string, number> {
+    const out: Record<string, number> = {};
+    const visit = (o: THREE.Object3D, bucket: string, depth: number): void => {
+      if (!o.visible) return;
+      const label = depth <= maxDepth ? `${bucket}/${o.name || o.type}` : bucket;
+      if ((o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints || (o as THREE.Line).isLine || (o as THREE.Sprite).isSprite) {
+        const key = (o.userData?.kind as string | undefined) ?? label;
+        out[key] = (out[key] ?? 0) + 1;
+      }
+      for (const c of o.children) visit(c, label, depth + 1);
+    };
+    for (const top of this.scene.children) visit(top, 'scene', 1);
+    return out;
+  }
+
   public getRenderMetrics(): {
     drawCalls: number;
     triangles: number;
@@ -769,6 +944,19 @@ export class OrbitalScene {
     const primePos = engine.campaign.bodies.fallenstar_prime.position;
     this.tmpPrimePos.set(primePos.x, primePos.y, primePos.z);
     this.primeSystemGroup.position.copy(this.tmpPrimePos);
+    this.syncLightRig(engine);
+    this.primeAtmosphere.update(this.tmpPrimePos);
+    {
+      // The invasion converts Prime's air: hue drifts toward a toxic green and haze thickens.
+      const conv = engine.campaign.bodies.fallenstar_prime.atmosphereConverted;
+      this.primeAtmosphere.setColor(PRIME_SKY.clone().lerp(PRIME_CONVERTED_SKY, conv));
+      this.primeAtmosphere.setHaze(0.2 + conv * 0.9);
+      const prime = engine.campaign.bodies.fallenstar_prime;
+      this.primeMemoryUniforms.uMemHydro.value = prime.hydrologicalShift;
+      this.primeMemoryUniforms.uMemBio.value = prime.biosphereHarvestedRatio;
+      this.primeMemoryUniforms.uMemConv.value = conv;
+      this.recordPrimeMemory(engine, realDeltaSeconds);
+    }
 
     // Compute dynamic vector from Fallenstar Prime toward The Unfallen Star (0,0,0)
     this.tmpSunDir.set(-primePos.x, -primePos.y, -primePos.z);
@@ -913,7 +1101,23 @@ export class OrbitalScene {
     }
 
     this.controls.update();
+    this.stepEvents(engine, realDeltaSeconds);
+    // Real Gravity: working lensing-kind Drakken (e.g. Nullthorn) bend the stars behind them.
+    {
+      const lenses: ScreenLens[] = [];
+      for (const unit of engine.campaign.units) {
+        if (unit.activityState !== 'active' && unit.activityState !== 'transferring') continue;
+        if (getDraxisEntry(unit.id)?.effectProfile?.kind !== 'gravitational_lensing') continue;
+        const l = projectLens(this.camera, new THREE.Vector3(unit.position.x, unit.position.y, unit.position.z), 2.4, 0.22);
+        if (l) lenses.push(l);
+      }
+      const size = this.renderer.getSize(new THREE.Vector2());
+      this.lensingPass.setLenses(lenses, size.x / Math.max(1, size.y));
+    }
+    this.trauma.reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    this.trauma.apply(this.camera);
     this.composer.render();
+    this.trauma.restore(this.camera);
   }
 
   private onPointerDown = (e: PointerEvent): void => {

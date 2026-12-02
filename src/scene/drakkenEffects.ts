@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EnergyBeam } from '../visual/fx';
 import {
   DrakkenCampaignState,
   DrakkenStrainId,
@@ -7,9 +8,10 @@ import {
 import { DrakkenVisualHandle } from './drakkenMeshes';
 
 interface BeamPair {
-  line: THREE.Line;
-  positions: Float32Array;
-  mat: THREE.LineBasicMaterial;
+  beam: EnergyBeam;
+  color: THREE.Color;
+  active: boolean;
+  target: THREE.Vector3;
 }
 
 /**
@@ -43,20 +45,11 @@ export class DrakkenEffectSystem {
     ];
 
     for (const [id, color] of beamDefs) {
-      const positions = new Float32Array(6);
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const mat = new THREE.LineBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.75,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const line = new THREE.Line(geo, mat);
-      line.visible = false;
-      this.group.add(line);
-      this.beams.set(id, { line, positions, mat });
+      // One Particle Language: world-width beams carrying packets, lighting their target.
+      const beam = new EnergyBeam(color, 0.16);
+      beam.mesh.visible = false;
+      this.group.add(beam.mesh);
+      this.beams.set(id, { beam, color: new THREE.Color(color), active: false, target: new THREE.Vector3() });
     }
 
     this.tremorRing = new THREE.Mesh(
@@ -128,6 +121,13 @@ export class DrakkenEffectSystem {
     this.group.add(this.nullthornHalo);
   }
 
+  /** Active beam impact points (light emitters for the shared rig). */
+  public forEachActiveBeam(cb: (target: THREE.Vector3, color: THREE.Color) => void): void {
+    this.beams.forEach((b) => {
+      if (b.active) cb(b.target, b.color);
+    });
+  }
+
   public update(
     campaign: DrakkenCampaignState,
     handles: Map<DrakkenStrainId, DrakkenVisualHandle>,
@@ -145,7 +145,10 @@ export class DrakkenEffectSystem {
       const pair = this.beams.get(id);
       const handle = handles.get(id);
       if (!pair || !handle || !active) {
-        if (pair) pair.line.visible = false;
+        if (pair) {
+          pair.beam.mesh.visible = false;
+          pair.active = false;
+        }
         return;
       }
       const body = campaign.bodies[targetBodyId];
@@ -159,15 +162,9 @@ export class DrakkenEffectSystem {
         this.tmpB.copy(this.tmpA).add(dir);
       }
 
-      pair.positions[0] = this.tmpA.x;
-      pair.positions[1] = this.tmpA.y;
-      pair.positions[2] = this.tmpA.z;
-      pair.positions[3] = this.tmpB.x;
-      pair.positions[4] = this.tmpB.y;
-      pair.positions[5] = this.tmpB.z;
-      (pair.line.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-      pair.mat.opacity = opacity;
-      pair.line.visible = true;
+      pair.beam.update(this.tmpA, this.tmpB, simTime, opacity * 1.3);
+      pair.active = true;
+      pair.target.copy(this.tmpB);
     };
 
     const u007 = unitMap.get('007_quarrymind');

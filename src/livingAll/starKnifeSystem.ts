@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createMulberry32 } from '../sim/prng';
+import { getSoftGlowTexture } from '../visual/renderBudget';
 
 const BH_VERT = `
   varying vec3 vNormal;
@@ -21,7 +23,7 @@ const BH_FRAG = `
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
     float ndv = abs(dot(normalize(vNormal), viewDir));
     float photonRing = pow(max(0.0, 1.0 - ndv), 6.5);
-    float innerEdge = smoothstep(0.28, 0.0, ndv);
+    float innerEdge = (1.0 - smoothstep(0.0, 0.28, ndv));
     float shimmer = 0.85 + 0.15 * sin(uTime * 6.0 + vWorldPos.x * 0.7 - vWorldPos.z * 0.7);
     vec3 ringCol = mix(vec3(0.18, 0.72, 1.0), vec3(1.0, 0.42, 0.25), innerEdge) * shimmer * 2.2;
     vec3 col = mix(vec3(0.0, 0.0, 0.0), ringCol, photonRing);
@@ -64,8 +66,8 @@ const DISK_FRAG = `
     float n2 = noise(vec2(r * 22.0 - uTime * 2.2, spiral * 3.0));
     float streak = sin(spiral * 3.0 + n1 * 4.0) * 0.5 + 0.5;
 
-    float innerHot = smoothstep(0.45, 0.22, r);
-    float outerFade = smoothstep(1.0, 0.42, r) * smoothstep(0.22, 0.26, r);
+    float innerHot = (1.0 - smoothstep(0.22, 0.45, r));
+    float outerFade = (1.0 - smoothstep(0.42, 1.0, r)) * smoothstep(0.22, 0.26, r);
 
     vec3 coreWhite = vec3(0.85, 0.96, 1.0);
     vec3 azureShear = vec3(0.12, 0.68, 1.0);
@@ -101,6 +103,8 @@ export interface BlackHoleRig {
  * accretion disk, implosion shockwave, and 1,400 swirling destruction shards.
  */
 export function createBlackHoleRig(radius: number, position: [number, number, number]): BlackHoleRig {
+  // Deterministic debris (same collapse replays identically).
+  const rng = createMulberry32(Math.round(radius * 1000 + position[0] * 31 + position[2] * 17) >>> 0 || 1);
   const group = new THREE.Group();
   group.name = 'COLLAPSED_BLACK_HOLE';
   group.position.set(...position);
@@ -135,20 +139,54 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   // Double-bent gravitational lensing halo (Interstellar-style vertical photon arc)
   const lensingHalo = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.35, radius * 0.08, 12, 64), lensingHaloMat);
 
-  const jetMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
+  // Polar jet: soft view-dependent rim that fades near the hole (seen end-on it used to
+  // become a filled blue disc covering the black horizon).
+  const jetMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.55 } },
+    vertexShader: `
+      varying vec3 vN; varying vec3 vW; varying float vH;
+      void main() {
+        vH = uv.y;
+        vN = normalize(mat3(modelMatrix) * normal);
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime; uniform float uOpacity;
+      varying vec3 vN; varying vec3 vW; varying float vH;
+      void main() {
+        vec3 v = normalize(cameraPosition - vW);
+        float rim = pow(1.0 - abs(dot(normalize(vN), v)), 2.2);
+        float along = smoothstep(0.0, 0.25, vH) * (1.0 - smoothstep(0.55, 1.0, vH));
+        float knots = 0.75 + 0.25 * sin(vH * 40.0 - uTime * 6.0);
+        gl_FragColor = vec4(vec3(0.35, 0.75, 1.0) * rim * along * knots * uOpacity, 1.0);
+      }
+    `,
     transparent: true,
-    opacity: 0.18,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const polarJet = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.14, radius * 1.4, radius * 9.5, 16, 1, true), jetMat);
 
-  const shockMat = new THREE.MeshBasicMaterial({
-    color: 0x7dd3fc,
+  // Shock front: soft gradient band (not a flat opaque annulus).
+  const shockMat = new THREE.ShaderMaterial({
+    uniforms: { opacity: { value: 0.9 }, uInner: { value: radius * 0.9 }, uOuter: { value: radius * 1.4 } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `
+      uniform float opacity; uniform float uInner; uniform float uOuter; varying vec3 vP;
+      void main() {
+        float r = length(vP.xy);
+        float mid = (uInner + uOuter) * 0.5;
+        float w = (uOuter - uInner) * 0.5;
+        float band = exp(-pow((r - mid) / (w * 0.55), 2.0));
+        float leading = smoothstep(mid - w, mid + w * 0.6, r);
+        gl_FragColor = vec4(vec3(0.6, 0.85, 1.0) * band * (0.4 + 0.6 * leading) * opacity, 1.0);
+      }
+    `,
     transparent: true,
-    opacity: 0.9,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -163,16 +201,16 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   const slots: DebrisSlot[] = [];
 
   for (let i = 0; i < count; i++) {
-    const r = radius * (1.2 + Math.random() * 6.5);
-    const angle = Math.random() * Math.PI * 2;
-    const y = (Math.random() - 0.5) * radius * 1.8 * (r / (radius * 6));
-    const col = new THREE.Color().setHSL(Math.random() < 0.55 ? 0.55 : 0.03, 0.85, 0.55 + Math.random() * 0.3);
+    const r = radius * (1.2 + rng() * 6.5);
+    const angle = rng() * Math.PI * 2;
+    const y = (rng() - 0.5) * radius * 1.8 * (r / (radius * 6));
+    const col = new THREE.Color().setHSL(rng() < 0.55 ? 0.55 : 0.03, 0.85, 0.55 + rng() * 0.3);
     slots.push({
       r,
       angle,
       y,
-      speed: 1.6 + Math.random() * 2.2,
-      infall: 1.4 + Math.random() * 2.8,
+      speed: 1.6 + rng() * 2.2,
+      infall: 1.4 + rng() * 2.8,
       color: col,
     });
     colors[i * 3] = col.r;
@@ -184,6 +222,7 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   debrisGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   debrisGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const debrisMat = new THREE.PointsMaterial({
+    map: getSoftGlowTexture(),
     size: Math.max(0.45, radius * 0.08),
     vertexColors: true,
     transparent: true,
@@ -194,7 +233,9 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   const debrisPoints = new THREE.Points(debrisGeo, debrisMat);
   debrisPoints.frustumCulled = false;
 
-  group.add(horizon, disk, lensingHalo, polarJet, shockRing, debrisPoints);
+  // The torus 'lensing halo' is retired: real screen-space lensing bends the background.
+  lensingHalo.visible = false;
+  group.add(horizon, disk, polarJet, shockRing, debrisPoints);
 
   let shockAge = 0;
   let burstCursor = 0;
@@ -209,11 +250,11 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
       for (let k = 0; k < 90; k++) {
         const idx = (burstCursor + k) % count;
         const s = slots[idx];
-        s.r = r * (0.85 + Math.random() * 0.35);
-        s.angle = baseAngle + (Math.random() - 0.5) * 0.45;
-        s.y = local.y + (Math.random() - 0.5) * 2.5;
-        s.speed = 2.6 + Math.random() * 2.5;
-        s.infall = 2.5 + Math.random() * 3.5;
+        s.r = r * (0.85 + rng() * 0.35);
+        s.angle = baseAngle + (rng() - 0.5) * 0.45;
+        s.y = local.y + (rng() - 0.5) * 2.5;
+        s.speed = 2.6 + rng() * 2.5;
+        s.infall = 2.5 + rng() * 3.5;
         colors[idx * 3] = c.r;
         colors[idx * 3 + 1] = c.g;
         colors[idx * 3 + 2] = c.b;
@@ -226,12 +267,13 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
       diskMat.uniforms.uTime.value = time;
       lensingHalo.rotation.y = time * 0.35;
       polarJet.rotation.y = -time * 0.8;
+      jetMat.uniforms.uTime.value = time;
 
       shockAge += dt;
       if (shockAge < 2.2) {
         shockRing.visible = true;
         shockRing.scale.setScalar(1 + shockAge * 9.5);
-        shockMat.opacity = Math.max(0, 0.95 * (1 - shockAge / 2.2));
+        shockMat.uniforms.opacity.value = Math.max(0, 0.95 * (1 - shockAge / 2.2));
       } else {
         shockRing.visible = false;
       }
@@ -245,8 +287,8 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
         s.y *= 1 - 0.85 * step;
 
         if (s.r <= radius * 0.88) {
-          s.r = radius * (3.8 + Math.random() * 4.5);
-          s.y = (Math.random() - 0.5) * radius * 1.4;
+          s.r = radius * (3.8 + rng() * 4.5);
+          s.y = (rng() - 0.5) * radius * 1.4;
         }
         positions[i * 3] = Math.cos(s.angle) * s.r;
         positions[i * 3 + 1] = s.y;

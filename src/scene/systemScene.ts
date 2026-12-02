@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
+import type { StellarLightRig } from '../visual/lightRig';
+import { createScatteringAtmosphere, type ScatteringAtmosphere } from '../visual/atmosphere';
+import type { FieldSource } from '../visual/environmentField';
+import { getDraxisEntry } from '../draxis/draxisRegistry';
+import { dominantEmissive, getSoftGlowTexture } from '../visual/renderBudget';
 import {
   DrakkenCampaignState,
   DrakkenStrainId,
@@ -136,6 +142,10 @@ export class SystemScene {
 
   private readonly starMat: THREE.ShaderMaterial;
   private readonly unfallenStarCoronaInner: THREE.Sprite;
+  private readonly starsilk: StarsilkRibbonRig;
+  private readonly emitterColors = new Map<string, THREE.Color>();
+  private readonly atmospheres = new Map<SystemBodyId, ScatteringAtmosphere>();
+  private readonly starsilkOrigin = new THREE.Vector3(0, 0, 0);
   private readonly unfallenStarCoronaOuter: THREE.Sprite;
   private readonly donorDepletionUniform = { value: 0.0 };
   private readonly donorVortexCollar: THREE.Mesh;
@@ -231,6 +241,10 @@ export class SystemScene {
     );
     this.unfallenStarCoronaOuter.scale.set(175, 175, 1);
     this.group.add(this.unfallenStarCoronaOuter);
+
+    // Spawn shell kept inside Fallenstar Prime's orbit (r = 58) so strands never tangle the planet.
+    this.starsilk = createStarsilkRibbon(18, 303, 110);
+    this.group.add(this.starsilk.group);
 
     const solarPoint = new THREE.PointLight(0xfff4e0, 2.8, 0, 0);
     solarPoint.position.set(0, 0, 0);
@@ -392,8 +406,9 @@ export class SystemScene {
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
     const pMat = new THREE.PointsMaterial({
+      map: getSoftGlowTexture(),
       color: 0x8be2ff,
-      size: 1.4,
+      size: 1.8,
       transparent: true,
       opacity: 0.0,
       blending: THREE.AdditiveBlending,
@@ -444,12 +459,82 @@ export class SystemScene {
     return out;
   }
 
+  /** Scattering atmospheres for the gas giants (donor density follows extraction). */
+  public attachAtmospheres(rig: StellarLightRig): void {
+    const specs: [SystemBodyId, THREE.ColorRepresentation, number][] = [
+      ['donor_gas_giant', '#ffc98a', 0.5],
+      ['surviving_gas_giant', '#a8c8ff', 0.4],
+    ];
+    for (const [id, color, haze] of specs) {
+      const mesh = this.bodyMeshes.get(id);
+      if (!mesh) continue;
+      mesh.geometry.computeBoundingSphere();
+      const r = mesh.geometry.boundingSphere!.radius;
+      const atm = createScatteringAtmosphere({ planetRadius: r, atmosphereRadius: r * 1.06, color, density: 1, haze, rig });
+      mesh.add(atm.mesh);
+      this.atmospheres.set(id, atm);
+    }
+  }
+
+  private updateAtmospheres(campaign: DrakkenCampaignState): void {
+    const c = new THREE.Vector3();
+    this.atmospheres.forEach((atm, id) => {
+      const mesh = this.bodyMeshes.get(id);
+      if (!mesh) return;
+      atm.update(mesh.getWorldPosition(c));
+      // Scale the shell with the body (meshes are scaled as they are stripped).
+      const s = new THREE.Vector3();
+      mesh.getWorldScale(s);
+      atm.material.uniforms.uRp.value = (atm.mesh.geometry as THREE.SphereGeometry).parameters.radius / 1.06 * s.x;
+      atm.material.uniforms.uRa.value = (atm.mesh.geometry as THREE.SphereGeometry).parameters.radius * s.x;
+      atm.setDensity(campaign.bodies[id].atmosphericMassRatio);
+    });
+  }
+
+  /** Vortex-type Drakken stir the Flux Field while they work. */
+  public collectVortexSources(campaign: DrakkenCampaignState): FieldSource[] {
+    const out: FieldSource[] = [];
+    for (const unit of campaign.units) {
+      const handle = this.drakkenHandles.get(unit.id);
+      if (!handle || !handle.group.visible) continue;
+      if (unit.activityState !== 'active' && unit.activityState !== 'transferring') continue;
+      const kind = getDraxisEntry(unit.id)?.effectProfile?.kind;
+      if (kind !== 'barometric_vortex' && kind !== 'orbital_extrusion') continue;
+      out.push({ kind: 'vortex', position: handle.group.getWorldPosition(new THREE.Vector3()), strength: 1.6, radius: 4 });
+    }
+    return out;
+  }
+
+  /** Working Drakken light their surroundings through the shared rig (Shared Light and Matter). */
+  public submitLightEmitters(rig: StellarLightRig, campaign: DrakkenCampaignState): void {
+    const pos = new THREE.Vector3();
+    for (const unit of campaign.units) {
+      const handle = this.drakkenHandles.get(unit.id);
+      if (!handle || !handle.group.visible) continue;
+      const working = unit.activityState === 'active' || unit.activityState === 'transferring';
+      if (!working) continue;
+      handle.group.getWorldPosition(pos);
+      let color = this.emitterColors.get(unit.id);
+      if (!color) {
+        color = dominantEmissive(handle.group);
+        if (color.r + color.g + color.b < 0.05) color = new THREE.Color(0xffa050);
+        this.emitterColors.set(unit.id, color);
+      }
+      rig.submitEmitter(pos, color, 0.9, 3.2);
+    }
+    // Beam impacts light the surface they strike.
+    this.effects.forEachActiveBeam((target, color) => rig.submitEmitter(target, color, 1.1, 2.2));
+  }
+
   public getRaycastTargets(): THREE.Object3D[] {
     return [...this.raycastTargets, ...this.spacecraft.getRaycastTargets()];
   }
 
   public update(campaign: DrakkenCampaignState, simTime: number, dt: number): void {
     this.starMat.uniforms.uTime.value = simTime;
+    // Starsilk drifts lazily inward to The Unfallen Star's centre (ambient canon, never weaponised).
+    this.starsilk.update(simTime, this.starsilkOrigin);
+    this.updateAtmospheres(campaign);
     const pulse = 1 + Math.sin(simTime * 0.9) * 0.03;
     this.unfallenStarCoronaInner.scale.set(92 * pulse, 92 * pulse, 1);
     this.unfallenStarCoronaOuter.scale.set(175 * (2 - pulse), 175 * (2 - pulse), 1);
@@ -558,6 +643,8 @@ export class SystemScene {
   }
 
   public dispose(): void {
+    this.starsilk.dispose();
+    this.atmospheres.forEach((a) => a.dispose());
     this.drakkenHandles.forEach((h) => h.dispose());
     this.drakkenHandles.clear();
     this.effects.dispose();

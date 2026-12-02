@@ -317,6 +317,7 @@ const governor = worldbuilder.renderGovernor;
 const applyQualityEverywhere = () => {
   const spec = governor.getPreset();
   scene.applyQuality(spec);
+  scene.setLightQuality(spec.id);
   worldbuilder.applyQuality(spec);
 };
 governor.subscribe(applyQualityEverywhere);
@@ -414,6 +415,8 @@ requestAnimationFrame(animate);
 // Lightweight development inspection hook (does not affect cinematic presentation)
 (window as unknown as Record<string, unknown>).__BLOOD_RING_DEBUG__ = {
   getMetrics: () => scene.getRenderMetrics(),
+  getDrawBreakdown: (depth?: number) => scene.getDrawBreakdown(depth),
+  setNamedVisible: (name: string, visible: boolean) => scene.setNamedVisible(name, visible),
   swapDrakkenAsset: (strainId: Parameters<typeof scene.swapDrakkenAsset>[0], assetId: string) =>
     scene.swapDrakkenAsset(strainId, assetId),
   setCameraMode: (mode: CameraMode) => {

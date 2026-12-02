@@ -196,15 +196,18 @@ export class BloodRingBuilder {
       (Math.PI * 2) / SEGMENT_COUNT,
     );
     hlGeo.rotateX(-Math.PI / 2);
+    // Selection marker: a faint additive glow lying on the ring plane (it previously floated
+    // 1.15 units above the ring as an opaque pink sector that read as a stray polygon).
     const hlMat = new THREE.MeshBasicMaterial({
       color: 0xff6e78,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.16,
       side: THREE.DoubleSide,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
     this.highlightMesh = new THREE.Mesh(hlGeo, hlMat);
-    this.highlightMesh.position.y = 1.15;
+    this.highlightMesh.position.y = 0.02;
     this.highlightMesh.visible = false;
     this.group.add(this.highlightMesh);
   }

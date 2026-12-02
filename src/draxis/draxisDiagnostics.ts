@@ -28,7 +28,7 @@ export type DraxisCameraPreset =
   | 'bottom'
   | 'reset';
 
-export type DraxisLightingPreset = 'studio' | 'unfallen_star' | 'eclipse_crimson' | 'neutral_flat';
+export type DraxisLightingPreset = 'in_situ' | 'studio' | 'unfallen_star' | 'eclipse_crimson' | 'neutral_flat';
 
 /**
  * Non-destructive diagnostic overlays, material inspection overrides,
