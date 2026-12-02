@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
+import { StarsilkFlow, type DeathSource } from '../livingAll/starsilkRibbon';
 import type { StellarLightRig } from '../visual/lightRig';
 import { createScatteringAtmosphere, type ScatteringAtmosphere } from '../visual/atmosphere';
 import type { FieldSource } from '../visual/environmentField';
@@ -142,8 +142,11 @@ export class SystemScene {
 
   private readonly starMat: THREE.ShaderMaterial;
   private readonly unfallenStarCoronaInner: THREE.Sprite;
-  private readonly starsilk: StarsilkRibbonRig;
+  private readonly starsilk: StarsilkFlow;
+  private lastSimTime = 0;
+  private readonly primeSource: DeathSource = { id: 'fallenstar_prime', position: new THREE.Vector3(), radius: 10 };
   private readonly emitterColors = new Map<string, THREE.Color>();
+  private readonly campaignResetHooks: (() => void)[] = [];
   private readonly atmospheres = new Map<SystemBodyId, ScatteringAtmosphere>();
   private readonly starsilkOrigin = new THREE.Vector3(0, 0, 0);
   private readonly unfallenStarCoronaOuter: THREE.Sprite;
@@ -242,9 +245,13 @@ export class SystemScene {
     this.unfallenStarCoronaOuter.scale.set(175, 175, 1);
     this.group.add(this.unfallenStarCoronaOuter);
 
-    // Spawn shell kept inside Fallenstar Prime's orbit (r = 58) so strands never tangle the planet.
-    this.starsilk = createStarsilkRibbon(18, 303, 110);
+    // Starsilk is born only from death: strands leave dying worlds and drift into the star.
+    this.starsilk = new StarsilkFlow(18, 303);
     this.group.add(this.starsilk.group);
+    this.campaignResetHooks.push(() => {
+      this.starsilk.reset();
+      this.lastSimTime = 0;
+    });
 
     const solarPoint = new THREE.PointLight(0xfff4e0, 2.8, 0, 0);
     solarPoint.position.set(0, 0, 0);
@@ -459,6 +466,11 @@ export class SystemScene {
     return out;
   }
 
+  /** Hook for campaign-history visuals (Starsilk flows, landings, colony) to reset. */
+  public resetCampaignVisuals(): void {
+    this.campaignResetHooks.forEach((h) => h());
+  }
+
   /** Scattering atmospheres for the gas giants (donor density follows extraction). */
   public attachAtmospheres(rig: StellarLightRig): void {
     const specs: [SystemBodyId, THREE.ColorRepresentation, number][] = [
@@ -538,7 +550,13 @@ export class SystemScene {
 
   public update(campaign: DrakkenCampaignState, simTime: number, dt: number): void {
     this.starMat.uniforms.uTime.value = simTime;
-    // Starsilk drifts lazily inward to The Unfallen Star's centre (ambient canon, never weaponised).
+    // Starsilk: Fallenstar Prime's dead leave as strands and drift into The Unfallen Star.
+    const simDt = Math.max(0, simTime - this.lastSimTime);
+    this.lastSimTime = simTime;
+    const primeBody = campaign.bodies.fallenstar_prime;
+    this.primeSource.position.set(primeBody.position.x, primeBody.position.y, primeBody.position.z);
+    this.primeSource.radius = primeBody.radius;
+    this.starsilk.recordPopulation(this.primeSource, 1 - primeBody.biosphereHarvestedRatio, simDt, simTime, this.starsilkOrigin);
     this.starsilk.update(simTime, this.starsilkOrigin);
     this.updateAtmospheres(campaign);
     const pulse = 1 + Math.sin(simTime * 0.9) * 0.03;

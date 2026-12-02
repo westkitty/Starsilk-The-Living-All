@@ -12,6 +12,8 @@ export interface WorldbuilderControllerOptions {
   interfaceController?: InterfaceController;
   getCanonPlayback?: () => { playing: boolean; speed: number };
   onToggleCanonPlay?: () => void;
+  onSetCanonSpeed?: (speed: number) => void;
+  onRestartCanon?: () => void;
   onCanonOverview?: () => void;
   onSetTelemetryVisible?: (visible: boolean) => void;
 }
@@ -74,6 +76,8 @@ export class WorldbuilderController {
         onReturnToMenu: () => this.onReturnToMenu?.(),
         getCanonPlayback: options.getCanonPlayback,
         onToggleCanonPlay: options.onToggleCanonPlay,
+        onSetCanonSpeed: options.onSetCanonSpeed,
+        onRestartCanon: options.onRestartCanon,
         onCanonOverview: options.onCanonOverview,
         onSetTelemetryVisible: options.onSetTelemetryVisible,
       },

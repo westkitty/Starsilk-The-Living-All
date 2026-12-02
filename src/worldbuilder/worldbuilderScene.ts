@@ -24,7 +24,7 @@ import { loadWorldbuilderEntity, type LoadedEntityVisual } from './entityFactory
 import { WorldbuilderCausalEffect } from './causalEffects';
 import { CameraDirector } from './cameraDirector';
 import { ScenarioDirector } from './scenarioDirector';
-import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
+import { StarsilkFlow } from '../livingAll/starsilkRibbon';
 import { createZipGateRig, traverseHookshotGate, type ZipGateRig } from '../livingAll/zipGateSystem';
 import { createBlackHoleRig, type BlackHoleRig } from '../livingAll/starKnifeSystem';
 import { applyRenderProfile, RENDER_PROFILES, type LivingAllRenderProfileId } from '../livingAll/renderProfiles';
@@ -78,7 +78,9 @@ export class WorldbuilderScene {
 
   private system: LivingAllExtendedSystem | null = null;
   private stars = new Map<string, { cfg: StarConfig; rig: StarVisualRig }>();
-  private ribbons = new Map<string, StarsilkRibbonRig>();
+  private ribbons = new Map<string, StarsilkFlow>();
+  /** Living fraction per inhabited body (falls while Drakken work nearby). */
+  private bodyPopulation = new Map<string, number>();
   private blackHoles = new Map<string, BlackHoleRig>();
   private zipGates = new Map<string, ZipGateRig>();
   private bodies = new Map<string, BodyRuntime>();
@@ -528,6 +530,41 @@ export class WorldbuilderScene {
     this.lightRig.commitEmitters();
   }
 
+  /**
+   * Starsilk from death: inhabited worlds trickle strands while their people live, lose
+   * population (and release more) while a Drakken works near them, and stop when no one is left.
+   */
+  private recordDeaths(dt: number): void {
+    const tmp = new THREE.Vector3();
+    const bodyPos = new THREE.Vector3();
+    this.bodies.forEach((b, id) => {
+      if (!b.cfg.inhabitedLights) return;
+      let pop = this.bodyPopulation.get(id) ?? 1;
+      b.rig.group.getWorldPosition(bodyPos);
+      this.entities.forEach((ent) => {
+        if (!ent.cfg.effectEnabled || !ent.cfg.visible) return;
+        ent.visual.group.getWorldPosition(tmp);
+        if (tmp.distanceTo(bodyPos) < b.cfg.radius * 4) pop -= dt * 0.012 * ent.cfg.effectIntensity;
+      });
+      pop = Math.max(0, pop);
+      this.bodyPopulation.set(id, pop);
+      // Nearest star receives this world's dead.
+      let nearest: string | null = null;
+      let best = Infinity;
+      this.stars.forEach((st, sid) => {
+        const d = st.rig.group.getWorldPosition(tmp).distanceTo(bodyPos);
+        if (d < best) {
+          best = d;
+          nearest = sid;
+        }
+      });
+      if (!nearest) return;
+      const flow = this.ribbons.get(nearest);
+      const starPos = this.stars.get(nearest)!.rig.group.getWorldPosition(new THREE.Vector3());
+      flow?.recordPopulation({ id, position: bodyPos.clone(), radius: b.cfg.radius }, pop, dt, this.simTime, starPos);
+    });
+  }
+
   /** Planetary Memory: entities working close to a body leave marks where they act. */
   private recordPlanetaryMemory(dt: number): void {
     if (dt <= 0) return;
@@ -748,6 +785,12 @@ export class WorldbuilderScene {
     if (typeof speed === 'number') this.simSpeed = speed;
   }
 
+  /** Restart the location's timeline (scenario events replay from t = 0). */
+  public restartTimeline(): void {
+    this.simTime = 0;
+    this.scenarioDirector.reset();
+  }
+
   public getPlayback(): { playing: boolean; speed: number; simTime: number } {
     return { playing: this.isPlaying, speed: this.simSpeed, simTime: this.simTime };
   }
@@ -785,13 +828,9 @@ export class WorldbuilderScene {
         this.scene.add(rig.group);
         this.stars.set(s.id, { cfg: s, rig });
         if (starsilkOn) {
-          // Starsilk always drifts toward the NEAREST star: keep each star's strands inside its own region.
-          let nearest = Infinity;
-          for (const o of sys.stars) {
-            if (o.id === s.id) continue;
-            nearest = Math.min(nearest, Math.hypot(o.position[0] - s.position[0], o.position[1] - s.position[1], o.position[2] - s.position[2]));
-          }
-          const ribbon = createStarsilkRibbon(s.radius, sys.seed + sys.stars.indexOf(s) * 17, nearest);
+          // Starsilk is born from death: this star's flow receives strands from dying worlds
+          // for which it is the nearest star.
+          const ribbon = new StarsilkFlow(s.radius, sys.seed + sys.stars.indexOf(s) * 17);
           this.scene.add(ribbon.group);
           this.ribbons.set(s.id, ribbon);
         }
@@ -1217,6 +1256,7 @@ export class WorldbuilderScene {
     const firstStar = this.stars.values().next().value;
     if (firstStar) primaryStarPos.copy(firstStar.rig.group.position);
 
+    if (!this.system?.locationMeta?.starCollapsed) this.recordDeaths(stepDt);
     this.stars.forEach((s, id) => {
       s.rig.update(this.simTime);
       this.ribbons.get(id)?.update(this.simTime, s.rig.group.position);
@@ -1466,6 +1506,7 @@ export class WorldbuilderScene {
     this.stars.clear();
     this.ribbons.forEach((r) => { this.scene.remove(r.group); r.dispose(); });
     this.ribbons.clear();
+    this.bodyPopulation.clear();
     this.blackHoles.forEach((b) => { this.scene.remove(b.group); b.dispose(); });
     this.blackHoles.clear();
     this.blackHoleRadii.clear();

@@ -1785,3 +1785,21 @@ a:focus-visible {
   font-size: 12px;
   opacity: 0.85;
 }
+
+/* HUD transport: restart / slower / play-pause / faster / speed readout */
+.fb-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 6px;
+  margin-right: 2px;
+  border-right: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.fb-speed {
+  min-width: 42px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: #7bf4ff;
+}

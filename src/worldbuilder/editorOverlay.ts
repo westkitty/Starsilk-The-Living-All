@@ -65,6 +65,8 @@ export interface EditorCallbacks {
   onReturnToMenu?: () => void;
   getCanonPlayback?: () => { playing: boolean; speed: number };
   onToggleCanonPlay?: () => void;
+  onSetCanonSpeed?: (speed: number) => void;
+  onRestartCanon?: () => void;
   onCanonOverview?: () => void;
   onSetTelemetryVisible?: (visible: boolean) => void;
 }
@@ -75,6 +77,21 @@ export interface EditorCallbacks {
  *   2. Floating Control Bar ('B' key: Play/Pause, Speed, Witness Mode, Capture, Edit, Hide)
  *   3. Production Authoring ('E' key or 'K' Command Palette)
  */
+/** Playback speed ladder shared by the canon simulator and the Worldbuilder timeline. */
+export const SPEED_STEPS = [0.25, 0.5, 1, 2, 4, 8];
+
+export function stepSpeed(current: number, dir: -1 | 1): number {
+  let nearest = 0;
+  SPEED_STEPS.forEach((v, i) => {
+    if (Math.abs(v - current) < Math.abs(SPEED_STEPS[nearest] - current)) nearest = i;
+  });
+  return SPEED_STEPS[Math.max(0, Math.min(SPEED_STEPS.length - 1, nearest + dir))];
+}
+
+export function formatSpeed(speed: number): string {
+  return `${speed < 1 ? speed.toFixed(2).replace(/0$/, '') : speed.toFixed(0)}×`;
+}
+
 export class WorldbuilderEditorOverlay {
   private container: HTMLElement;
   private paletteEl: HTMLElement;
@@ -705,7 +722,13 @@ export class WorldbuilderEditorOverlay {
 
     this.floatingBarEl.innerHTML = `
       <span class="hud-drag-grip" title="Drag to move HUD" aria-label="Drag HUD">⋮⋮</span>
-      <button id="fb-play" class="fb-b" type="button">${pb.playing ? 'Pause' : 'Play'}</button>
+      <span class="fb-transport" role="group" aria-label="Playback">
+        <button id="fb-restart" class="fb-b" type="button" title="Restart from the beginning" aria-label="Restart">⏮</button>
+        <button id="fb-slower" class="fb-b" type="button" title="Slower" aria-label="Slower">◀◀</button>
+        <button id="fb-play" class="fb-b" type="button" aria-label="${pb.playing ? 'Pause' : 'Play'}">${pb.playing ? '❚❚ Pause' : '▶ Play'}</button>
+        <button id="fb-faster" class="fb-b" type="button" title="Faster" aria-label="Faster">▶▶</button>
+        <span id="fb-speed" class="fb-speed" aria-live="polite" title="Playback speed">${formatSpeed(pb.speed)}</span>
+      </span>
       <button id="fb-maps" class="fb-b" type="button">Maps</button>
       <button id="fb-overview" class="fb-b" type="button">Overview</button>
       ${isCanon ? '<button id="fb-telemetry" class="fb-b" type="button">Telemetry</button>' : ''}
@@ -719,6 +742,21 @@ export class WorldbuilderEditorOverlay {
     this.floatingBarEl.querySelectorAll('.fb-b').forEach((b) => {
       (b as HTMLElement).style.cssText =
         'background:#111827;color:#e2e8f0;border:1px solid #263244;border-radius:999px;padding:7px 12px;min-height:38px;font-size:12px;cursor:pointer;white-space:nowrap;';
+    });
+    const setSpeed = (dir: -1 | 1) => {
+      const next = stepSpeed(pb.speed, dir);
+      if (isCanon && this.callbacks.onSetCanonSpeed) this.callbacks.onSetCanonSpeed(next);
+      else wb?.setPlayback(pb.playing, next);
+      this.showToast(`Speed ${formatSpeed(next)}`);
+      this.renderFloatingBar();
+    };
+    this.floatingBarEl.querySelector('#fb-slower')?.addEventListener('click', () => setSpeed(-1));
+    this.floatingBarEl.querySelector('#fb-faster')?.addEventListener('click', () => setSpeed(1));
+    this.floatingBarEl.querySelector('#fb-restart')?.addEventListener('click', () => {
+      if (isCanon && this.callbacks.onRestartCanon) this.callbacks.onRestartCanon();
+      else wb?.restartTimeline();
+      this.showToast('Restarted from the beginning');
+      this.renderFloatingBar();
     });
     this.floatingBarEl.querySelector('#fb-play')?.addEventListener('click', () => {
       if (isCanon && this.callbacks.onToggleCanonPlay) {

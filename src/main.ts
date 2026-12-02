@@ -247,6 +247,18 @@ const worldbuilder = new WorldbuilderController(
     onToggleCanonPlay: () => {
       isPlaying = !isPlaying;
     },
+    onSetCanonSpeed: (speed) => {
+      simSpeed = speed;
+    },
+    onRestartCanon: () => {
+      engine.reset(engine.scenario, 303);
+      milestoneTracker.reset();
+      observatory.hideWhisper();
+      selectedPacketId = null;
+      scene.setFollowedPacketId(null);
+      scene.resetCampaignVisuals();
+      isPlaying = true;
+    },
     onCanonOverview: () => {
       cameraMode = 'overview';
       scene.setCameraMode('overview');

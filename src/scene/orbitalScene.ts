@@ -971,6 +971,15 @@ export class OrbitalScene {
     return this.events;
   }
 
+  /** Clears campaign-history visuals when the canon campaign restarts. */
+  public resetCampaignVisuals(): void {
+    this.primeMemory.clear();
+    this.events.reset();
+    this.lastActiveGroup = null;
+    this.lastAnchored = false;
+    this.systemScene.resetCampaignVisuals();
+  }
+
   /** Quality tier → local emitter budget. */
   public setLightQuality(presetId: string): void {
     this.lightRig.setQuality(presetId);
