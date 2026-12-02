@@ -10,7 +10,9 @@ describe('Living All Cosmology: Starsilk, Zip Gates & Star Knife (Loops 06-07)',
     const ribbon = createStarsilkRibbon(12, 7);
     expect(ribbon.group.name).toBe('STARSILK_AZURE_RIBBON');
     ribbon.update(2.5, new THREE.Vector3(0, 0, 0));
-    expect(ribbon.material.uniforms.uTime.value).toBe(2.5);
+    const [h0] = ribbon.getHeadRadii(2.5);
+    const [h1] = ribbon.getHeadRadii(3.5);
+    expect(h1).toBeLessThan(h0); // the ribbon itself drifts inward toward the star centre
     ribbon.setWithdrawn(1.0);
     expect(ribbon.group.visible).toBe(false);
     ribbon.dispose();

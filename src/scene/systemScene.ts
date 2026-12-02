@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
+import type { StellarLightRig } from '../visual/lightRig';
+import { dominantEmissive } from '../visual/renderBudget';
 import {
   DrakkenCampaignState,
   DrakkenStrainId,
@@ -136,6 +139,9 @@ export class SystemScene {
 
   private readonly starMat: THREE.ShaderMaterial;
   private readonly unfallenStarCoronaInner: THREE.Sprite;
+  private readonly starsilk: StarsilkRibbonRig;
+  private readonly emitterColors = new Map<string, THREE.Color>();
+  private readonly starsilkOrigin = new THREE.Vector3(0, 0, 0);
   private readonly unfallenStarCoronaOuter: THREE.Sprite;
   private readonly donorDepletionUniform = { value: 0.0 };
   private readonly donorVortexCollar: THREE.Mesh;
@@ -231,6 +237,10 @@ export class SystemScene {
     );
     this.unfallenStarCoronaOuter.scale.set(175, 175, 1);
     this.group.add(this.unfallenStarCoronaOuter);
+
+    // Spawn shell kept inside Fallenstar Prime's orbit (r = 58) so strands never tangle the planet.
+    this.starsilk = createStarsilkRibbon(18, 303, 110);
+    this.group.add(this.starsilk.group);
 
     const solarPoint = new THREE.PointLight(0xfff4e0, 2.8, 0, 0);
     solarPoint.position.set(0, 0, 0);
@@ -444,12 +454,33 @@ export class SystemScene {
     return out;
   }
 
+  /** Working Drakken light their surroundings through the shared rig (Shared Light and Matter). */
+  public submitLightEmitters(rig: StellarLightRig, campaign: DrakkenCampaignState): void {
+    const pos = new THREE.Vector3();
+    for (const unit of campaign.units) {
+      const handle = this.drakkenHandles.get(unit.id);
+      if (!handle || !handle.group.visible) continue;
+      const working = unit.activityState === 'active' || unit.activityState === 'transferring';
+      if (!working) continue;
+      handle.group.getWorldPosition(pos);
+      let color = this.emitterColors.get(unit.id);
+      if (!color) {
+        color = dominantEmissive(handle.group);
+        if (color.r + color.g + color.b < 0.05) color = new THREE.Color(0xffa050);
+        this.emitterColors.set(unit.id, color);
+      }
+      rig.submitEmitter(pos, color, 0.9, 3.2);
+    }
+  }
+
   public getRaycastTargets(): THREE.Object3D[] {
     return [...this.raycastTargets, ...this.spacecraft.getRaycastTargets()];
   }
 
   public update(campaign: DrakkenCampaignState, simTime: number, dt: number): void {
     this.starMat.uniforms.uTime.value = simTime;
+    // Starsilk drifts lazily inward to The Unfallen Star's centre (ambient canon, never weaponised).
+    this.starsilk.update(simTime, this.starsilkOrigin);
     const pulse = 1 + Math.sin(simTime * 0.9) * 0.03;
     this.unfallenStarCoronaInner.scale.set(92 * pulse, 92 * pulse, 1);
     this.unfallenStarCoronaOuter.scale.set(175 * (2 - pulse), 175 * (2 - pulse), 1);
@@ -558,6 +589,7 @@ export class SystemScene {
   }
 
   public dispose(): void {
+    this.starsilk.dispose();
     this.drakkenHandles.forEach((h) => h.dispose());
     this.drakkenHandles.clear();
     this.effects.dispose();
