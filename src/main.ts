@@ -436,6 +436,7 @@ requestAnimationFrame(animate);
     scene.setCameraMode(mode);
   },
   isFreeExplore: () => scene.isFreeExplore(),
+  focusOn: (target: Parameters<typeof scene.focusOn>[0]) => scene.focusOn(target),
   inspectIntercept: (kind: 'body' | 'drakken' | 'spacecraft' | 'segment' | 'packet', id: string) =>
     observatory.openIntercept(kind, id),
   getObservatoryStats: () => discoveryLedger.getStats(),

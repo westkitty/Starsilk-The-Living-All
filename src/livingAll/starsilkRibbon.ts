@@ -441,6 +441,8 @@ export const STARSILK_FLOW = {
   /** Below this population fraction there is no one left: no more Starsilk. */
   extinctBelow: 0.006,
   maxLive: 28,
+  /** Extra headroom reserved for sudden mass deaths (settlements taken out). */
+  burstHeadroom: 14,
 };
 
 /** Spec for a single death-born strand leaving `originRel` (relative to the star centre). */
@@ -527,11 +529,11 @@ export class StarsilkFlow {
 
   /** A sudden mass death (e.g. a settlement destroyed outright). */
   public burst(source: DeathSource, count: number, time: number, starCenter: THREE.Vector3): void {
-    for (let i = 0; i < count; i++) this.emit(source, time + i * 0.35, starCenter);
+    for (let i = 0; i < count; i++) this.emit(source, time + i * 0.35, starCenter, STARSILK_FLOW.burstHeadroom);
   }
 
-  private emit(source: DeathSource, time: number, starCenter: THREE.Vector3): void {
-    if (this.live.length >= STARSILK_FLOW.maxLive) return;
+  private emit(source: DeathSource, time: number, starCenter: THREE.Vector3, headroom = 0): void {
+    if (this.live.length >= STARSILK_FLOW.maxLive + headroom) return;
     const n = this.emitted++;
     // Leave from a point on the dying world's surface (deterministic per strand).
     const u = rand(this.seed * 977 + n * 131);

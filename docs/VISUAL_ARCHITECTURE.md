@@ -89,7 +89,17 @@ Each step was committed and pushed separately (see `git log`).
 - The Blood Ring segment highlight floated above the ring as an opaque pink sector.
 - Reversed-edge GLSL `smoothstep` calls (undefined behaviour per spec) rewritten everywhere.
 
-## Starsilk (reference-matched)
+## Starsilk (reference-matched, death-born)
 
-See `docs/THE_LIVING_ALL_VISUAL_BIBLE.md §1`. Implementation: `src/livingAll/starsilkRibbon.ts`;
-tests: `tests/starsilk.test.ts`.
+See `docs/THE_LIVING_ALL_VISUAL_BIBLE.md §1`. Implementation: `src/livingAll/starsilkRibbon.ts`
+(`StarsilkFlow`: strands emitted from population loss, `burst` for mass deaths); tests:
+`tests/starsilk.test.ts`, `tests/settlements.test.ts`.
+
+## Canon world layer (follow-up)
+
+| System | Module | Evidence |
+|---|---|---|
+| Drakken landing (surface sites, hops, body rotation, smooth touchdown/lift-off; sim untouched) | `src/scene/drakkenLanding.ts` | `tests/drakkenLanding.test.ts` (on-surface altitude, up = surface normal, rides spin, no teleports, deterministic sites) |
+| Procedural world surfaces (gas / rocky / ice / colony) lit by the shared rig | `src/visual/worldSurface.ts` | `perf:canon` Balanced PASS (max 249 draws) |
+| Settlements taken out (Kessaly Reach colony moon t=117.5, Thessar outposts t=103.5) | `src/scene/settlements.ts` | `tests/settlements.test.ts` (lights out, monotonic, one Starsilk burst, replay on restart) |
+| Free navigation around moving bodies, zoom-to-cursor, double-click focus | `src/scene/orbitalScene.ts`, `src/worldbuilder/worldbuilderScene.ts` | browser runs |

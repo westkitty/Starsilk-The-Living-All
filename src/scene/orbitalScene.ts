@@ -892,7 +892,10 @@ export class OrbitalScene {
       for (const unit of engine.campaign.units) {
         if (unit.targetBodyId !== 'fallenstar_prime') continue;
         if (unit.activityState !== 'active' && unit.activityState !== 'transferring') continue;
-        const local = this.planetMesh.worldToLocal(new THREE.Vector3(unit.position.x, unit.position.y, unit.position.z));
+        // Deposit where the creature actually stands (landed pose), not its sim path.
+        const world = this.systemScene.getDrakkenWorldPosition(unit.id, new THREE.Vector3())
+          ?? new THREE.Vector3(unit.position.x, unit.position.y, unit.position.z);
+        const local = this.planetMesh.worldToLocal(world);
         if (local.lengthSq() < 1e-6) continue;
         const { lat, lon } = PlanetaryMemory.toLatLon(local);
         const kind = memoryKindForEffect(getDraxisEntry(unit.id)?.effectProfile?.kind);
@@ -938,6 +941,10 @@ export class OrbitalScene {
       }
     }
     this.lastAnchored = anchored;
+    // Settlements taken out by Nullthorn: the strike flash reaches near bodies before far ones.
+    for (const origin of this.systemScene.consumeSettlementStrikes()) {
+      this.events.publish({ type: 'impact', origin, energy: 0.6, radius: 9, propagationSpeed: 30, color: '#ffb070' });
+    }
 
     this.events.step(dt);
     this.trauma.step(dt);
@@ -1103,7 +1110,7 @@ export class OrbitalScene {
     this.cityLightsMat.uniforms.uSurvivalRatio.value = Math.max(0.005, Math.min(1, 1.0 - primeBody.biosphereHarvestedRatio));
     this.primeScarMat.opacity = primeBody.tectonicScarring * 0.22;
 
-    this.systemScene.update(engine.campaign, engine.timeElapsed, realDeltaSeconds);
+    this.systemScene.update(engine.campaign, engine.timeElapsed, realDeltaSeconds, engine.planetRotationAngle);
 
     // Distant orbiting moon
     const moonAngle = engine.timeElapsed * 0.018 + 0.9;
@@ -1149,12 +1156,19 @@ export class OrbitalScene {
     if (!this.userOverrodeOrbit) {
       let trackedPosition: { x: number; y: number; z: number } | null = null;
       let trackedRadius = 3.5;
+      let trackedSurface: { center: THREE.Vector3; radius: number } | null = null;
       if (this.cameraMode === 'track_drakken' && this.trackedTarget) {
         if (this.trackedTarget.kind === 'drakken') {
           const u = engine.campaign.units.find((x) => x.id === this.trackedTarget?.id);
           if (u) {
-            trackedPosition = u.position;
+            // Track the visual (landed) pose, not the sim path.
+            const hp = this.systemScene.getDrakkenWorldPosition(u.id, new THREE.Vector3());
+            trackedPosition = hp ?? u.position;
             trackedRadius = u.id === '031_nullthorn' ? 11.0 : u.id === '044_gorevault' ? 5.5 : 3.5;
+            const tb = engine.campaign.bodies[u.targetBodyId];
+            if (hp && tb) {
+              trackedSurface = { center: new THREE.Vector3(tb.position.x, tb.position.y, tb.position.z), radius: tb.radius };
+            }
           }
         } else if (this.trackedTarget.kind === 'spacecraft') {
           const s = engine.campaign.fleet.find((x) => x.id === this.trackedTarget?.id);
@@ -1184,6 +1198,19 @@ export class OrbitalScene {
 
       this.desiredPos.set(pose.position.x, pose.position.y, pose.position.z);
       this.desiredLookAt.set(pose.lookAt.x, pose.lookAt.y, pose.lookAt.z);
+      if (trackedSurface && trackedPosition) {
+        // A Drakken standing on a world: look down at it from above the surface, never from inside.
+        const hp = new THREE.Vector3(trackedPosition.x, trackedPosition.y, trackedPosition.z);
+        const n = hp.clone().sub(trackedSurface.center);
+        if (n.length() < trackedSurface.radius * 1.6 && n.lengthSq() > 1e-6) {
+          n.normalize();
+          const tangent = new THREE.Vector3(0, 1, 0).cross(n);
+          if (tangent.lengthSq() < 1e-6) tangent.set(1, 0, 0);
+          tangent.normalize();
+          const d = Math.max(9.0, trackedRadius * 3.4);
+          this.desiredPos.copy(hp).addScaledVector(n, d * 0.8).addScaledVector(tangent, d * 0.55);
+        }
+      }
 
       const isTracking = this.cameraMode !== 'system';
 
