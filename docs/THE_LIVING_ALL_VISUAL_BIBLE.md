@@ -3,9 +3,10 @@
 Derived from inspected Starsilk reference media (public-safe visual contracts; private reference files remain outside the repository).
 
 ## 1. Starsilk (Azure Barcode Ribbon)
-- **Visual Form**: Undulating, twisting 3D ribbon with luminous **azure-cyan (`#7bf4ff` / `#00a8ff`)** and **deep cobalt (`#063b7a`)** transverse barcode striations of varying widths and gaps.
-- **Motion Law**: Drifts **inward** toward the center of its host star (never outward stellar plasma, never generic electricity, never smoke).
-- **Extraction Consequence**: Successful extraction via the Star Knife withdraws Starsilk from the stellar center and **immediately** triggers gravitational collapse into a **black hole** (never a conventional supernova), destroying the local system.
+Reference: three owner-supplied reference clips (2026-04-10).
+- **Visual Form**: Long, narrow, flat ribbons (length ≥ 30× width) that twist smoothly along their length — edge-on moments included — covered in a dense, irregular barcode of fine transverse stripes in bright **azure-cyan (`#7bf4ff`)**, **azure (`#00a8ff`)** and **deep cobalt (`#063b7a`)**, with faint longitudinal threads and slightly brighter edges. Crisp and lightly translucent; no heavy glow. Strands often travel as **braids of 2–3 ribbons** winding around each other, ranging from soft low-contrast bands to crisp bright bars with near-transparent gaps. The barcode belongs to the ribbon material and travels with it.
+- **Motion Law**: Always drifts toward the centre of the **nearest** star — lazily (≈ 38 s from its spawn shell to the photosphere: not glacial, not quick). Far out it winds in big S-curves; nearing the star it straightens and slides into the photosphere, where it is consumed; new strands materialise at the outer shell, so the flow never stops. Strands are spawned inside their own star's region, so the nearest star can never change. Never outward plasma, never generic electricity, never smoke, never weaponised.
+- **Extraction Consequence**: Successful extraction via the Star Knife withdraws Starsilk from the stellar centre (the ribbons are pulled out during the anticipation phase) and triggers gravitational collapse into a **black hole** (never a conventional supernova), destroying the local system.
 
 ## 2. Orbital Zip Gates & Hookshot Network
 - **Structure**: Multi-ring metallic orbital aperture with structural pylons, docking/alignment collars, and status beacons.

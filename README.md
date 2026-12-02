@@ -89,18 +89,44 @@ With **Auto-adapt** on (the default), quality steps down when the 95th-percentil
 above 1.6× budget for 3 seconds. It steps back up toward your chosen preset, never above it, after a
 stable period that doubles each time an upgrade fails. WebGL context loss is caught and reported.
 
+## Visual systems
+
+All three viewers share one visual architecture in `src/visual/` (details and evidence in
+[`docs/VISUAL_ARCHITECTURE.md`](docs/VISUAL_ARCHITECTURE.md)):
+
+- **Starsilk**: braided azure barcode ribbons that drift lazily into the nearest star and are
+  consumed at the photosphere (reference-matched; also present around The Unfallen Star).
+- **Shared light**: one stellar light rig (multi-star, analytic eclipses, local emitters,
+  star-built reflections) and a four-family material standard; DRAXIS defaults to *In-situ*.
+- **Atmospheres**: single scattering lit by the real stars; dark night limbs, backlit halos;
+  Fallenstar Prime's sky converts and the donor gas giant thins as the campaign progresses.
+- **Planetary memory**: seas recede, biospheres brown and fractures glow where Drakken work.
+- **Events**: one timing table; light fronts reach near bodies before far ones; staged Star
+  Knife collapse; band-limited camera shake that never drifts.
+- **Flux Field**: stellar outflow, gravity wells, vortices, wind and event fronts move every
+  particle and trailing body part coherently.
+- **Particles**: deterministic GPU particles with a distinct grammar per effect kind; energy
+  beams carry packets and light what they hit.
+- **Creatures**: one motion core (blending, size-aware cadence, banking, springs, contact IK);
+  39 template Drakken rebuilt from their registry anatomy as unique skinned models.
+- **Gravity and scale**: screen-space lensing, liner scale witnesses, orbital traffic, and a
+  zodiacal dust plane.
+- **Budgets**: load-time merging, screen-size LOD, asset gate and perf scenario
+  (`npm run validate:budgets`, `npm run anatomy:check`, `npm run perf:canon`).
+
 ## Project layout
 
 | Path | What lives there |
 |---|---|
 | `src/sim/` | Pure deterministic simulation (no DOM, no Three.js) |
+| `src/visual/` | Shared visual architecture (light rig, materials, events, field, atmosphere, particles, memory, motion, lensing, budgets) |
 | `src/scene/` | Canon Fallenstar Prime renderer, Drakken meshes and animators |
 | `src/worldbuilder/` | Reusable star-system schema, store, scene, editor overlay |
 | `src/cartographer/` | Cartographer Edition systems: touch engine, canvas input binding, governor, lenses, fieldbook, interface controller, Threshold |
 | `src/livingAll/` | Starsilk ribbon, Zip Gates, Star Knife, production director, IndexedDB vault, offline support |
 | `src/draxis/` | DRAXIS lab |
 | `public/models/drakken/` | 65 validated `.glb` Drakken models |
-| `scripts/` | DRAXIS registry/asset tooling and the service-worker generator |
+| `scripts/` | DRAXIS registry/asset tooling, anatomy grammar, asset gate, perf scenario, service-worker generator |
 | `tests/` | Vitest suites (`npm test`) |
 
 ## Canon and design rules
