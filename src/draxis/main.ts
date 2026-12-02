@@ -540,6 +540,7 @@ class DraxisLabApp {
       this.primaryAnimator.setProfile(entry.animationProfile);
       this.primaryAnimator.bind(wrapper, gltf.animations);
       this.primaryAnimator.setEmissiveChannels(this.primaryAnimatorChannels);
+      this.primaryAnimator.setCanonicalScale(entry.visualContract?.canonicalScaleMeters);
       this.primaryEffects.configure(entry);
       this.diagnostics.applyMode(this.diagnosticMode, wrapper, entry);
       this.applyCameraPreset('three_quarter');
@@ -570,6 +571,7 @@ class DraxisLabApp {
       this.compareAnimator = new DraxisAnimator(entry.animationProfile);
       this.compareAnimator.bind(wrap, gltf.animations);
       this.compareAnimator.setEmissiveChannels(compareChannels);
+      this.compareAnimator.setCanonicalScale(entry.visualContract?.canonicalScaleMeters);
     } catch (err) {
       console.error('Failed to load compare GLB', entry.glbPath, err);
     }
@@ -1105,6 +1107,7 @@ class DraxisLabApp {
     item.rawExtent = maxExtent;
     item.animator.bind(wrap, gltf.animations);
     item.animator.setEmissiveChannels(sandboxChannels);
+    item.animator.setCanonicalScale(entry.visualContract?.canonicalScaleMeters);
     item.animator.selectSemantic(animation);
     item.effects.configure(entry);
     item.effects.setEnabled(effectsEnabled);

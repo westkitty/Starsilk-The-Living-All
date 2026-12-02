@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering } from '../visual/renderBudget';
 import type { EmissiveChannel } from '../visual/materialStandard';
+import { getDraxisEntry } from '../draxis/draxisRegistry';
 
 /**
  * Shared Light and Matter hook: the owning scene applies the material standard and its
@@ -779,6 +780,7 @@ function attachRegistryRuntime(
         animator = new DrakkenAnimator(entry.animationProfile);
         animator.bindModel(wrapper, gltf.animations);
         animator.setEmissiveChannels(emissiveChannels);
+        animator.setCanonicalScale(getDraxisEntry(strainId)?.visualContract?.canonicalScaleMeters);
 
         currentGlbWrapper = wrapper;
         placeholderGroup.visible = false;

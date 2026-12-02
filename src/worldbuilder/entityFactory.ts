@@ -176,6 +176,7 @@ export async function loadWorldbuilderEntity(
             ? entry?.animationProfile || 'orbital_titan'
             : 'neutral_external';
         const drxAnimator = new DraxisAnimator(profile);
+        drxAnimator.setCanonicalScale(cfg.kind === 'drakken' ? entry?.visualContract?.canonicalScaleMeters : undefined);
         drxAnimator.bind(gltf.scene, gltf.animations);
         attachScreenSizeLod(group, gltf.scene, { impostorColor: dominantEmissive(gltf.scene) });
         if (cfg.animationState) {
