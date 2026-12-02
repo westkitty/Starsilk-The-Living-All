@@ -58,6 +58,9 @@ export interface StrandSpec {
   braidTurns: number;
   /** 0 = soft, low-contrast barcode … 1 = crisp high-contrast bars with clear gaps. */
   contrast: number;
+  /** Fraction of the spawn radius where the strand begins to fade in (death-born strands
+   * emerge right at their planet: ~0.97). */
+  emerge?: number;
 }
 
 function rand(seed: number): () => number {
@@ -150,7 +153,7 @@ export function strandPoint(spec: StrandSpec, s: number, time: number, out: THRE
   out.copy(tmpA).multiplyScalar(Math.max(r, 0)).addScaledVector(spec.e1, o1).addScaledVector(spec.e2, o2);
   // Visible between the photosphere (consumed) and the spawn shell (materialising).
   const absorb = THREE.MathUtils.smoothstep(r, spec.innerRadius, spec.innerRadius + spec.width * 6);
-  const emerge = 1 - THREE.MathUtils.smoothstep(r, R0 * 0.82, R0);
+  const emerge = 1 - THREE.MathUtils.smoothstep(r, R0 * (spec.emerge ?? 0.82), R0);
   return { r, vis: absorb * emerge };
 }
 
@@ -220,6 +223,127 @@ const STARSILK_FRAG = /* glsl */ `
   }
 `;
 
+
+interface StrandMesh {
+  mesh: THREE.Mesh;
+  pos: Float32Array;
+  vis: Float32Array;
+}
+
+const SEGS = STARSILK_DRIFT.segments;
+const VERTS = (SEGS + 1) * 2;
+
+/** Builds the braided ribbon geometry for one strand (barcode UVs fixed to the material). */
+function buildStrandMesh(spec: StrandSpec, material: THREE.Material): StrandMesh {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(VERTS * 3 * spec.bundle);
+  const vis = new Float32Array(VERTS * spec.bundle);
+  const uv = new Float32Array(VERTS * 2 * spec.bundle);
+  const style = new Float32Array(VERTS * spec.bundle);
+  const idx: number[] = [];
+  const stripeUnit = spec.width * 0.9;
+  for (let b = 0; b < spec.bundle; b++) {
+    const base = b * VERTS;
+    // Each braided ribbon gets its own barcode offset and a related contrast style.
+    const uOff = b * 37.3;
+    const sty = Math.min(1, Math.max(0, spec.contrast + (b - 1) * 0.28));
+    for (let i = 0; i <= SEGS; i++) {
+      const sArc = (i / SEGS) * spec.length;
+      const v = base + i * 2;
+      uv[v * 2] = sArc / stripeUnit + uOff;
+      uv[v * 2 + 1] = 0;
+      uv[v * 2 + 2] = sArc / stripeUnit + uOff;
+      uv[v * 2 + 3] = 1;
+      style[v] = sty;
+      style[v + 1] = sty;
+      if (i < SEGS) idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+    }
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aVis', new THREE.BufferAttribute(vis, 1));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('aStyle', new THREE.BufferAttribute(style, 1));
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  return { mesh, pos, vis };
+}
+
+const hp = new THREE.Vector3();
+const hpNext = new THREE.Vector3();
+const hTangent = new THREE.Vector3();
+const hRadial = new THREE.Vector3();
+const hSide = new THREE.Vector3();
+const hBinormal = new THREE.Vector3();
+const hOffset = new THREE.Vector3();
+const hCentre = new THREE.Vector3();
+
+/** Re-poses one strand at `time` (closed form: deterministic and scrubbable). */
+function updateStrandMesh(spec: StrandSpec, st: StrandMesh, time: number): void {
+  const ds = spec.length / SEGS;
+  for (let i = 0; i <= SEGS; i++) {
+    const sArc = i * ds;
+    const { vis } = strandPoint(spec, sArc, time, hCentre);
+    if (i < SEGS) {
+      strandPoint(spec, sArc + ds * 0.5, time, hpNext);
+      hTangent.subVectors(hpNext, hCentre);
+    } else {
+      strandPoint(spec, sArc - ds * 0.5, time, hpNext);
+      hTangent.subVectors(hCentre, hpNext);
+    }
+    hTangent.normalize();
+    hRadial.copy(hCentre).normalize();
+    hSide.crossVectors(hTangent, hRadial);
+    if (hSide.lengthSq() < 1e-8) hSide.copy(spec.e1);
+    hSide.normalize();
+    hBinormal.crossVectors(hTangent, hSide).normalize();
+    const taper = Math.min(1, (sArc / spec.length) * 14, ((spec.length - sArc) / spec.length) * 10);
+    const half = spec.width * 0.5 * (0.35 + 0.65 * taper);
+    for (let b = 0; b < spec.bundle; b++) {
+      // Braid: ribbons wind slowly around the strand's centre line.
+      hp.copy(hCentre);
+      if (spec.bundle > 1) {
+        const ang = (b / spec.bundle) * Math.PI * 2 + (sArc / spec.length) * Math.PI * 2 * spec.braidTurns + time * 0.12;
+        const rr = spec.braidRadius * (0.55 + 0.45 * taper);
+        hOffset.copy(hSide).multiplyScalar(Math.cos(ang) * rr).addScaledVector(hBinormal, Math.sin(ang) * rr);
+        hp.add(hOffset);
+      }
+      // Smooth twist along the length that slowly rolls over time (edge-on moments included).
+      const twist = (sArc / spec.length) * Math.PI * 2 * spec.twistTurns + Math.sin(time * 0.31 + spec.seed + b * 1.3) * 0.6 + b * 0.9;
+      tmpB.copy(hSide).multiplyScalar(Math.cos(twist)).addScaledVector(hBinormal, Math.sin(twist));
+      const v = b * VERTS + i * 2;
+      st.pos[v * 3] = hp.x + tmpB.x * half;
+      st.pos[v * 3 + 1] = hp.y + tmpB.y * half;
+      st.pos[v * 3 + 2] = hp.z + tmpB.z * half;
+      st.pos[v * 3 + 3] = hp.x - tmpB.x * half;
+      st.pos[v * 3 + 4] = hp.y - tmpB.y * half;
+      st.pos[v * 3 + 5] = hp.z - tmpB.z * half;
+      st.vis[v] = vis;
+      st.vis[v + 1] = vis;
+    }
+  }
+  st.mesh.geometry.getAttribute('position').needsUpdate = true;
+  st.mesh.geometry.getAttribute('aVis').needsUpdate = true;
+}
+
+function createStarsilkMaterial(seed: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uWithdraw: { value: 0 },
+      uBright: { value: STARSILK_COLORS.brightCyan.clone() },
+      uAzure: { value: STARSILK_COLORS.azure.clone() },
+      uCobalt: { value: STARSILK_COLORS.deepCobalt.clone() },
+      uSeed: { value: (seed % 97) * 0.173 },
+    },
+    vertexShader: STARSILK_VERT,
+    fragmentShader: STARSILK_FRAG,
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+}
+
 export interface StarsilkRibbonRig {
   group: THREE.Group;
   material: THREE.ShaderMaterial;
@@ -237,29 +361,9 @@ export function createStarsilkRibbon(starRadius: number, seed = 1, nearestNeighb
   group.name = 'STARSILK_AZURE_RIBBON';
   let specs = createStrandSpecs(starRadius, seed, nearestNeighborDistance);
 
-  const segs = STARSILK_DRIFT.segments;
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uWithdraw: { value: 0 },
-      uBright: { value: STARSILK_COLORS.brightCyan.clone() },
-      uAzure: { value: STARSILK_COLORS.azure.clone() },
-      uCobalt: { value: STARSILK_COLORS.deepCobalt.clone() },
-      uSeed: { value: (seed % 97) * 0.173 },
-    },
-    vertexShader: STARSILK_VERT,
-    fragmentShader: STARSILK_FRAG,
-    transparent: true,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
+  const material = createStarsilkMaterial(seed);
 
-  interface StrandMesh {
-    mesh: THREE.Mesh;
-    pos: Float32Array;
-    vis: Float32Array;
-  }
   const strands: StrandMesh[] = [];
-  const verts = (segs + 1) * 2;
   const buildMeshes = () => {
     strands.forEach((st) => {
       group.remove(st.mesh);
@@ -267,103 +371,13 @@ export function createStarsilkRibbon(starRadius: number, seed = 1, nearestNeighb
     });
     strands.length = 0;
     for (const spec of specs) {
-      const geo = new THREE.BufferGeometry();
-      const pos = new Float32Array(verts * 3 * spec.bundle);
-      const vis = new Float32Array(verts * spec.bundle);
-      const uv = new Float32Array(verts * 2 * spec.bundle);
-      const style = new Float32Array(verts * spec.bundle);
-      const idx: number[] = [];
-      const stripeUnit = spec.width * 0.9;
-      for (let b = 0; b < spec.bundle; b++) {
-        const base = b * verts;
-        // Each braided ribbon gets its own barcode offset and a related contrast style.
-        const uOff = b * 37.3;
-        const sty = Math.min(1, Math.max(0, spec.contrast + (b - 1) * 0.28));
-        for (let i = 0; i <= segs; i++) {
-          const sArc = (i / segs) * spec.length;
-          const v = base + i * 2;
-          uv[v * 2] = sArc / stripeUnit + uOff;
-          uv[v * 2 + 1] = 0;
-          uv[v * 2 + 2] = sArc / stripeUnit + uOff;
-          uv[v * 2 + 3] = 1;
-          style[v] = sty;
-          style[v + 1] = sty;
-          if (i < segs) idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
-        }
-      }
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('aVis', new THREE.BufferAttribute(vis, 1));
-      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      geo.setAttribute('aStyle', new THREE.BufferAttribute(style, 1));
-      geo.setIndex(idx);
-      const mesh = new THREE.Mesh(geo, material);
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 2;
-      group.add(mesh);
-      strands.push({ mesh, pos, vis });
+      const st = buildStrandMesh(spec, material);
+      group.add(st.mesh);
+      strands.push(st);
     }
   };
   buildMeshes();
-
-  const p = new THREE.Vector3();
-  const pNext = new THREE.Vector3();
-  const tangent = new THREE.Vector3();
-  const radial = new THREE.Vector3();
-  const side = new THREE.Vector3();
-  const binormal = new THREE.Vector3();
-  const offset = new THREE.Vector3();
-  const centre = new THREE.Vector3();
-
-  const updateStrands = (time: number) => {
-    specs.forEach((spec, si) => {
-      const st = strands[si];
-      const ds = spec.length / segs;
-      for (let i = 0; i <= segs; i++) {
-        const sArc = i * ds;
-        const { vis } = strandPoint(spec, sArc, time, centre);
-        if (i < segs) {
-          strandPoint(spec, sArc + ds * 0.5, time, pNext);
-          tangent.subVectors(pNext, centre);
-        } else {
-          strandPoint(spec, sArc - ds * 0.5, time, pNext);
-          tangent.subVectors(centre, pNext);
-        }
-        tangent.normalize();
-        radial.copy(centre).normalize();
-        side.crossVectors(tangent, radial);
-        if (side.lengthSq() < 1e-8) side.copy(spec.e1);
-        side.normalize();
-        binormal.crossVectors(tangent, side).normalize();
-        const taper = Math.min(1, (sArc / spec.length) * 14, ((spec.length - sArc) / spec.length) * 10);
-        const half = spec.width * 0.5 * (0.35 + 0.65 * taper);
-        for (let b = 0; b < spec.bundle; b++) {
-          // Braid: ribbons wind slowly around the strand's centre line.
-          p.copy(centre);
-          if (spec.bundle > 1) {
-            const ang = (b / spec.bundle) * Math.PI * 2 + (sArc / spec.length) * Math.PI * 2 * spec.braidTurns + time * 0.12;
-            const rr = spec.braidRadius * (0.55 + 0.45 * taper);
-            offset.copy(side).multiplyScalar(Math.cos(ang) * rr).addScaledVector(binormal, Math.sin(ang) * rr);
-            p.add(offset);
-          }
-          // Smooth twist along the length that slowly rolls over time (edge-on moments included).
-          const twist =
-            (sArc / spec.length) * Math.PI * 2 * spec.twistTurns + Math.sin(time * 0.31 + spec.seed + b * 1.3) * 0.6 + b * 0.9;
-          tmpB.copy(side).multiplyScalar(Math.cos(twist)).addScaledVector(binormal, Math.sin(twist));
-          const v = b * verts + i * 2;
-          st.pos[v * 3] = p.x + tmpB.x * half;
-          st.pos[v * 3 + 1] = p.y + tmpB.y * half;
-          st.pos[v * 3 + 2] = p.z + tmpB.z * half;
-          st.pos[v * 3 + 3] = p.x - tmpB.x * half;
-          st.pos[v * 3 + 4] = p.y - tmpB.y * half;
-          st.pos[v * 3 + 5] = p.z - tmpB.z * half;
-          st.vis[v] = vis;
-          st.vis[v + 1] = vis;
-        }
-      }
-      st.mesh.geometry.getAttribute('position').needsUpdate = true;
-      st.mesh.geometry.getAttribute('aVis').needsUpdate = true;
-    });
-  };
+  const updateStrands = (time: number) => specs.forEach((spec, si) => updateStrandMesh(spec, strands[si], time));
   updateStrands(0);
 
   return {
@@ -392,4 +406,183 @@ export function createStarsilkRibbon(starRadius: number, seed = 1, nearestNeighb
       material.dispose();
     },
   };
+}
+
+/**
+ * Starsilk is the lived experience of something that has died. It does not exist on its own:
+ * every strand is born at a world where death happened and drifts lazily into the centre of
+ * the nearest star, where it is consumed. `StarsilkFlow` turns deaths into strands:
+ *   - a faint natural trickle while a population lives,
+ *   - a surge while it is harvested or killed,
+ *   - bursts when a settlement is destroyed outright,
+ *   - nothing once no one is left.
+ * Strands leave from the world's position at the moment of death and then travel on their
+ * own (the world keeps orbiting), always toward the nearest star.
+ */
+export interface DeathSource {
+  id: string;
+  /** World position of the dying world (read when a strand is emitted). */
+  position: THREE.Vector3;
+  radius: number;
+}
+
+interface LiveStrand {
+  spec: StrandSpec;
+  mesh: StrandMesh;
+  emitTime: number;
+  lifetime: number;
+}
+
+export const STARSILK_FLOW = {
+  /** Strands emitted per unit of population fraction lost (whole population → ~30 strands). */
+  strandsPerPopulation: 30,
+  /** Natural mortality trickle at full population (strands / second). */
+  naturalRatePerSecond: 1 / 22,
+  /** Below this population fraction there is no one left: no more Starsilk. */
+  extinctBelow: 0.006,
+  maxLive: 28,
+  /** Extra headroom reserved for sudden mass deaths (settlements taken out). */
+  burstHeadroom: 14,
+};
+
+/** Spec for a single death-born strand leaving `originRel` (relative to the star centre). */
+export function createEmittedSpec(starRadius: number, originRel: THREE.Vector3, seed: number, emitTime: number): StrandSpec {
+  const r = rand(seed * 7919 + 101);
+  const R0 = Math.max(starRadius * 1.3, originRel.length());
+  const inner = starRadius * 0.94;
+  const dir = originRel.clone().normalize();
+  const helper = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const e1 = new THREE.Vector3().crossVectors(dir, helper).normalize();
+  const e2 = new THREE.Vector3().crossVectors(dir, e1).normalize();
+  const width = Math.max(0.3, Math.min(1.4, R0 * 0.02));
+  const length = Math.min(R0 * 0.85, Math.max(width * 40, R0 * (0.45 + r() * 0.25)));
+  const speed = (R0 - inner) / (STARSILK_DRIFT.crossingSeconds * (0.9 + r() * 0.25));
+  const bundle = 1 + Math.floor(r() * 2.99);
+  return {
+    seed: seed * 31 + 7,
+    spawnRadius: R0,
+    innerRadius: inner,
+    length,
+    width,
+    speed,
+    period: 1e9,
+    phaseOffset: -emitTime,
+    dir,
+    e1,
+    e2,
+    spiral: (r() - 0.5) * 0.9,
+    meanderAmp: 0.05 + r() * 0.05,
+    meanderWaves: 1.2 + r() * 0.8,
+    writhe: 0.18 + r() * 0.12,
+    twistTurns: 0.6 + r() * 0.9,
+    bundle,
+    braidRadius: width * (1.1 + r() * 0.5),
+    braidTurns: 1.2 + r() * 1.4,
+    contrast: r(),
+    emerge: 0.97,
+  };
+}
+
+/** Seconds until a strand is fully consumed by its star. */
+export function strandLifetime(spec: StrandSpec): number {
+  return (spec.spawnRadius - spec.innerRadius + spec.length) / spec.speed;
+}
+
+export class StarsilkFlow {
+  public readonly group = new THREE.Group();
+  private readonly material: THREE.ShaderMaterial;
+  private live: LiveStrand[] = [];
+  private accumulators = new Map<string, number>();
+  private lastPopulation = new Map<string, number>();
+  private emitted = 0;
+
+  constructor(private readonly starRadius: number, private readonly seed = 1) {
+    this.group.name = 'STARSILK_DEATH_FLOW';
+    this.material = createStarsilkMaterial(seed);
+  }
+
+  public get liveCount(): number {
+    return this.live.length;
+  }
+
+  public get totalEmitted(): number {
+    return this.emitted;
+  }
+
+  /**
+   * Feed the population fraction (0..1) of a world each frame. Population lost becomes
+   * strands; a living population also contributes a faint natural trickle.
+   */
+  public recordPopulation(source: DeathSource, population: number, dt: number, time: number, starCenter: THREE.Vector3): void {
+    const prev = this.lastPopulation.get(source.id) ?? population;
+    this.lastPopulation.set(source.id, population);
+    let acc = this.accumulators.get(source.id) ?? 0;
+    const lost = Math.max(0, prev - population);
+    acc += lost * STARSILK_FLOW.strandsPerPopulation;
+    if (population > STARSILK_FLOW.extinctBelow) acc += population * STARSILK_FLOW.naturalRatePerSecond * Math.max(0, dt);
+    while (acc >= 1) {
+      acc -= 1;
+      this.emit(source, time, starCenter);
+    }
+    this.accumulators.set(source.id, acc);
+  }
+
+  /** A sudden mass death (e.g. a settlement destroyed outright). */
+  public burst(source: DeathSource, count: number, time: number, starCenter: THREE.Vector3): void {
+    for (let i = 0; i < count; i++) this.emit(source, time + i * 0.35, starCenter, STARSILK_FLOW.burstHeadroom);
+  }
+
+  private emit(source: DeathSource, time: number, starCenter: THREE.Vector3, headroom = 0): void {
+    if (this.live.length >= STARSILK_FLOW.maxLive + headroom) return;
+    const n = this.emitted++;
+    // Leave from a point on the dying world's surface (deterministic per strand).
+    const u = rand(this.seed * 977 + n * 131);
+    const a = u() * Math.PI * 2;
+    const z = u() * 2 - 1;
+    const surf = new THREE.Vector3(Math.sqrt(1 - z * z) * Math.cos(a), z, Math.sqrt(1 - z * z) * Math.sin(a));
+    // Bias toward the star-facing hemisphere so strands visibly leave toward it.
+    const toStar = starCenter.clone().sub(source.position).normalize();
+    surf.lerp(toStar, 0.55).normalize();
+    const origin = source.position.clone().addScaledVector(surf, source.radius * 1.02).sub(starCenter);
+    const spec = createEmittedSpec(this.starRadius, origin, this.seed * 13 + n, time);
+    const mesh = buildStrandMesh(spec, this.material);
+    this.group.add(mesh.mesh);
+    this.live.push({ spec, mesh, emitTime: time, lifetime: strandLifetime(spec) });
+  }
+
+  public update(time: number, starCenter: THREE.Vector3): void {
+    this.group.position.copy(starCenter);
+    const keep: LiveStrand[] = [];
+    for (const s of this.live) {
+      if (time - s.emitTime > s.lifetime || time < s.emitTime - 1) {
+        this.group.remove(s.mesh.mesh);
+        s.mesh.mesh.geometry.dispose();
+        continue;
+      }
+      updateStrandMesh(s.spec, s.mesh, time);
+      keep.push(s);
+    }
+    this.live = keep;
+  }
+
+  public setWithdrawn(w: number): void {
+    this.material.uniforms.uWithdraw.value = Math.max(0, Math.min(1, w));
+    this.group.visible = w < 0.99;
+  }
+
+  public reset(): void {
+    this.live.forEach((s) => {
+      this.group.remove(s.mesh.mesh);
+      s.mesh.mesh.geometry.dispose();
+    });
+    this.live = [];
+    this.accumulators.clear();
+    this.lastPopulation.clear();
+    this.emitted = 0;
+  }
+
+  public dispose(): void {
+    this.reset();
+    this.material.dispose();
+  }
 }

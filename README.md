@@ -51,6 +51,11 @@ Deployment: every push to `main` runs `.github/workflows/deploy-pages.yml`
 - **The floating bar** (`#wb-floating-bar`) is the only ordinary HUD: Play/Pause, Maps, Overview,
   Telemetry (canon only), Studio, Tools, Fullscreen, Menu and Hide HUD. It's draggable. When the pen
   is on, it also shows a **Pen: ON** button that turns the pen off.
+- **Transport:** the floating bar has Restart, Play/Pause and speed steps (0.25×–8×) for the canon
+  campaign.
+- **Navigation:** drag to orbit, right-drag/two fingers to pan, wheel/pinch zooms toward the cursor
+  down to the surface; double-click (double-tap) a body or Drakken to fly to it and follow it,
+  double-click empty space to release.
 - **Touch:** one finger orbits, pinch zooms, a still tap selects or clears, and a still long-press
   (~0.5 s) on a star opens the Star Knife *prompt*. Extraction always needs the explicit **PULL STAR
   SILK** confirmation and is refused while any gesture is still in progress.
@@ -95,7 +100,9 @@ All three viewers share one visual architecture in `src/visual/` (details and ev
 [`docs/VISUAL_ARCHITECTURE.md`](docs/VISUAL_ARCHITECTURE.md)):
 
 - **Starsilk**: braided azure barcode ribbons that drift lazily into the nearest star and are
-  consumed at the photosphere (reference-matched; also present around The Unfallen Star).
+  consumed at the photosphere (reference-matched). Starsilk is **born from death**: strands leave a
+  world only as its people die (a trickle while they live, a surge while they are harvested, none
+  once no one is left).
 - **Shared light**: one stellar light rig (multi-star, analytic eclipses, local emitters,
   star-built reflections) and a four-family material standard; DRAXIS defaults to *In-situ*.
 - **Atmospheres**: single scattering lit by the real stars; dark night limbs, backlit halos;
@@ -107,6 +114,12 @@ All three viewers share one visual architecture in `src/visual/` (details and ev
   particle and trailing body part coherently.
 - **Particles**: deterministic GPU particles with a distinct grammar per effect kind; energy
   beams carry packets and light what they hit.
+- **Landing**: working Drakken settle onto the worlds they change (Aerokarst wades into the donor
+  giant's cloud deck), ride the body's rotation and hop between work sites; orbital strains stay aloft.
+- **Worlds**: procedural, rig-lit surfaces for every other body (banded gas giants with storms,
+  cratered rock with fractures, cracked ice); the donor's envelope tears as it is stripped.
+- **Settlements taken out**: the Kessaly Reach colony moon and the Thessar outposts on the inner
+  rocky world are destroyed outright by Nullthorn (lance, flash, firestorm, debris, a Starsilk burst).
 - **Creatures**: one motion core (blending, size-aware cadence, banking, springs, contact IK);
   39 template Drakken rebuilt from their registry anatomy as unique skinned models.
 - **Gravity and scale**: screen-space lensing, liner scale witnesses, orbital traffic, and a

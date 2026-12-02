@@ -24,7 +24,7 @@ import { loadWorldbuilderEntity, type LoadedEntityVisual } from './entityFactory
 import { WorldbuilderCausalEffect } from './causalEffects';
 import { CameraDirector } from './cameraDirector';
 import { ScenarioDirector } from './scenarioDirector';
-import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
+import { StarsilkFlow } from '../livingAll/starsilkRibbon';
 import { createZipGateRig, traverseHookshotGate, type ZipGateRig } from '../livingAll/zipGateSystem';
 import { createBlackHoleRig, type BlackHoleRig } from '../livingAll/starKnifeSystem';
 import { applyRenderProfile, RENDER_PROFILES, type LivingAllRenderProfileId } from '../livingAll/renderProfiles';
@@ -78,7 +78,9 @@ export class WorldbuilderScene {
 
   private system: LivingAllExtendedSystem | null = null;
   private stars = new Map<string, { cfg: StarConfig; rig: StarVisualRig }>();
-  private ribbons = new Map<string, StarsilkRibbonRig>();
+  private ribbons = new Map<string, StarsilkFlow>();
+  /** Living fraction per inhabited body (falls while Drakken work nearby). */
+  private bodyPopulation = new Map<string, number>();
   private blackHoles = new Map<string, BlackHoleRig>();
   private zipGates = new Map<string, ZipGateRig>();
   private bodies = new Map<string, BodyRuntime>();
@@ -119,6 +121,10 @@ export class WorldbuilderScene {
   private onStylusStroke?: (points: [number, number, number][], pressures: number[]) => void;
   private disposeInput: (() => void) | null = null;
   private qualityPixelCap = 2;
+  private followId: string | null = null;
+  private lastFollowPos: THREE.Vector3 | null = null;
+  private flyTo: { fromPos: THREE.Vector3; fromTarget: THREE.Vector3; offset: THREE.Vector3; t: number } | null = null;
+  private lastTap: { x: number; y: number; t: number } | null = null;
   private readonly lensingPass = createLensingPass();
   private readonly blackHoleRadii = new Map<string, number>();
   private readonly traffic = new OrbitalTraffic(30, 0.22);
@@ -163,9 +169,16 @@ export class WorldbuilderScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
+    // Navigation: zoom toward the cursor; dragging while anchored keeps following the anchor
+    // (free orbit around a moving body) instead of dropping it.
+    this.controls.zoomToCursor = true;
+    this.controls.zoomSpeed = 1.2;
+    this.controls.screenSpacePanning = true;
     this.controls.addEventListener('start', () => {
+      if (this.cameraDirector.state.anchorId) this.followId = this.cameraDirector.state.anchorId;
       this.cameraDirector.state.aimId = null;
       this.cameraDirector.state.anchorId = null;
+      this.flyTo = null;
     });
 
     this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
@@ -297,6 +310,14 @@ export class WorldbuilderScene {
 
   private handleCanvasTap(x: number, y: number): void {
     if (this.transformControls.dragging) return;
+    // Double-tap / double-click: fly to what's under the finger, or release on empty space.
+    const now = performance.now();
+    if (this.lastTap && now - this.lastTap.t < 360 && Math.hypot(x - this.lastTap.x, y - this.lastTap.y) < 30) {
+      this.lastTap = null;
+      this.focusObject(this.pickFocusAt(x, y));
+      return;
+    }
+    this.lastTap = { x, y, t: now };
     const ray = new THREE.Raycaster();
     ray.setFromCamera(this.canvasNdc(x, y), this.camera);
     const targets: THREE.Object3D[] = [
@@ -507,6 +528,41 @@ export class WorldbuilderScene {
       });
     }
     this.lightRig.commitEmitters();
+  }
+
+  /**
+   * Starsilk from death: inhabited worlds trickle strands while their people live, lose
+   * population (and release more) while a Drakken works near them, and stop when no one is left.
+   */
+  private recordDeaths(dt: number): void {
+    const tmp = new THREE.Vector3();
+    const bodyPos = new THREE.Vector3();
+    this.bodies.forEach((b, id) => {
+      if (!b.cfg.inhabitedLights) return;
+      let pop = this.bodyPopulation.get(id) ?? 1;
+      b.rig.group.getWorldPosition(bodyPos);
+      this.entities.forEach((ent) => {
+        if (!ent.cfg.effectEnabled || !ent.cfg.visible) return;
+        ent.visual.group.getWorldPosition(tmp);
+        if (tmp.distanceTo(bodyPos) < b.cfg.radius * 4) pop -= dt * 0.012 * ent.cfg.effectIntensity;
+      });
+      pop = Math.max(0, pop);
+      this.bodyPopulation.set(id, pop);
+      // Nearest star receives this world's dead.
+      let nearest: string | null = null;
+      let best = Infinity;
+      this.stars.forEach((st, sid) => {
+        const d = st.rig.group.getWorldPosition(tmp).distanceTo(bodyPos);
+        if (d < best) {
+          best = d;
+          nearest = sid;
+        }
+      });
+      if (!nearest) return;
+      const flow = this.ribbons.get(nearest);
+      const starPos = this.stars.get(nearest)!.rig.group.getWorldPosition(new THREE.Vector3());
+      flow?.recordPopulation({ id, position: bodyPos.clone(), radius: b.cfg.radius }, pop, dt, this.simTime, starPos);
+    });
   }
 
   /** Planetary Memory: entities working close to a body leave marks where they act. */
@@ -729,6 +785,12 @@ export class WorldbuilderScene {
     if (typeof speed === 'number') this.simSpeed = speed;
   }
 
+  /** Restart the location's timeline (scenario events replay from t = 0). */
+  public restartTimeline(): void {
+    this.simTime = 0;
+    this.scenarioDirector.reset();
+  }
+
   public getPlayback(): { playing: boolean; speed: number; simTime: number } {
     return { playing: this.isPlaying, speed: this.simSpeed, simTime: this.simTime };
   }
@@ -766,13 +828,9 @@ export class WorldbuilderScene {
         this.scene.add(rig.group);
         this.stars.set(s.id, { cfg: s, rig });
         if (starsilkOn) {
-          // Starsilk always drifts toward the NEAREST star: keep each star's strands inside its own region.
-          let nearest = Infinity;
-          for (const o of sys.stars) {
-            if (o.id === s.id) continue;
-            nearest = Math.min(nearest, Math.hypot(o.position[0] - s.position[0], o.position[1] - s.position[1], o.position[2] - s.position[2]));
-          }
-          const ribbon = createStarsilkRibbon(s.radius, sys.seed + sys.stars.indexOf(s) * 17, nearest);
+          // Starsilk is born from death: this star's flow receives strands from dying worlds
+          // for which it is the nearest star.
+          const ribbon = new StarsilkFlow(s.radius, sys.seed + sys.stars.indexOf(s) * 17);
           this.scene.add(ribbon.group);
           this.ribbons.set(s.id, ribbon);
         }
@@ -1073,6 +1131,83 @@ export class WorldbuilderScene {
     }
   }
 
+  /** Radius of a focusable object (for fly-to distance and surface clamp). */
+  private focusRadius(id: string): number {
+    return (
+      this.stars.get(id)?.cfg.radius ??
+      this.bodies.get(id)?.cfg.radius ??
+      (this.entities.get(id) ? 1.6 * (this.entities.get(id)!.cfg.scale || 1) : undefined) ??
+      (this.blackHoleRadii.get(id) ?? 2)
+    );
+  }
+
+  /** Fly to and keep following an object (double-tap / double-click). */
+  public focusObject(id: string | null): void {
+    if (!id) {
+      this.followId = null;
+      this.flyTo = null;
+      this.controls.minDistance = 0.3;
+      return;
+    }
+    const pos = new THREE.Vector3();
+    if (!this.resolveWorldPosition(id, pos)) return;
+    const r = this.focusRadius(id);
+    const dir = this.camera.position.clone().sub(this.controls.target);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0.4, 1);
+    dir.normalize();
+    this.cameraDirector.state.anchorId = null;
+    this.cameraDirector.state.aimId = null;
+    this.followId = id;
+    this.flyTo = {
+      fromPos: this.camera.position.clone(),
+      fromTarget: this.controls.target.clone(),
+      offset: dir.multiplyScalar(r * 3.6 + 2),
+      t: 0,
+    };
+  }
+
+  private stepFollowAndFly(dt: number): void {
+    if (!this.followId) {
+      this.lastFollowPos = null;
+      return;
+    }
+    const pos = new THREE.Vector3();
+    if (!this.resolveWorldPosition(this.followId, pos)) {
+      this.followId = null;
+      return;
+    }
+    const r = this.focusRadius(this.followId);
+    if (this.flyTo) {
+      this.flyTo.t = Math.min(1, this.flyTo.t + dt / 1.4);
+      const e = this.flyTo.t * this.flyTo.t * (3 - 2 * this.flyTo.t);
+      this.controls.target.lerpVectors(this.flyTo.fromTarget, pos, e);
+      this.camera.position.lerpVectors(this.flyTo.fromPos, pos.clone().add(this.flyTo.offset), e);
+      if (this.flyTo.t >= 1) this.flyTo = null;
+    } else if (this.lastFollowPos) {
+      const delta = pos.clone().sub(this.lastFollowPos);
+      this.camera.position.add(delta);
+      this.controls.target.add(delta);
+    }
+    this.lastFollowPos = (this.lastFollowPos ?? new THREE.Vector3()).copy(pos);
+    this.controls.minDistance = this.controls.target.distanceTo(pos) < r * 0.5 ? r * 1.015 + 0.1 : 0.3;
+  }
+
+  /** Picks the focusable object under a canvas point. */
+  private pickFocusAt(x: number, y: number): string | null {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(this.canvasNdc(x, y), this.camera);
+    let best: { id: string; d: number } | null = null;
+    const test = (id: string, obj: THREE.Object3D) => {
+      const hit = ray.intersectObject(obj, true)[0];
+      if (hit && (!best || hit.distance < best.d)) best = { id, d: hit.distance };
+    };
+    this.stars.forEach((s, id) => test(id, s.rig.group));
+    this.bodies.forEach((b, id) => test(id, b.rig.group));
+    this.entities.forEach((e, id) => test(id, e.visual.group));
+    this.blackHoles.forEach((b, id) => test(id, b.group));
+    return (best as { id: string } | null)?.id ?? null;
+  }
+
   public resolveWorldPosition = (id: string, out: THREE.Vector3): boolean => {
     const obj =
       this.stars.get(id)?.rig.group ||
@@ -1121,6 +1256,7 @@ export class WorldbuilderScene {
     const firstStar = this.stars.values().next().value;
     if (firstStar) primaryStarPos.copy(firstStar.rig.group.position);
 
+    if (!this.system?.locationMeta?.starCollapsed) this.recordDeaths(stepDt);
     this.stars.forEach((s, id) => {
       s.rig.update(this.simTime);
       this.ribbons.get(id)?.update(this.simTime, s.rig.group.position);
@@ -1158,6 +1294,7 @@ export class WorldbuilderScene {
     this.syncEnvironmentField(collapsed);
     if (!collapsed) this.recordPlanetaryMemory(stepDt);
     this.cameraDirector.update(dt, this.camera, this.controls.target, this.resolveWorldPosition);
+    this.stepFollowAndFly(dt);
     this.controls.update();
     if (this.placementMarker.visible) {
       // Keep the placement ring a constant on-screen size at any zoom.
@@ -1360,6 +1497,8 @@ export class WorldbuilderScene {
   }
 
   public clearSystem(): void {
+    this.followId = null;
+    this.flyTo = null;
     this.transformControls.detach();
     this.infallTracks.clear();
     this.collapseElapsed = 0;
@@ -1367,6 +1506,7 @@ export class WorldbuilderScene {
     this.stars.clear();
     this.ribbons.forEach((r) => { this.scene.remove(r.group); r.dispose(); });
     this.ribbons.clear();
+    this.bodyPopulation.clear();
     this.blackHoles.forEach((b) => { this.scene.remove(b.group); b.dispose(); });
     this.blackHoles.clear();
     this.blackHoleRadii.clear();

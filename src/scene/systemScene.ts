@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
+import { StarsilkFlow, type DeathSource } from '../livingAll/starsilkRibbon';
 import type { StellarLightRig } from '../visual/lightRig';
 import { createScatteringAtmosphere, type ScatteringAtmosphere } from '../visual/atmosphere';
 import type { FieldSource } from '../visual/environmentField';
@@ -13,6 +13,10 @@ import {
 import { createDrakkenMesh, DrakkenVisualHandle } from './drakkenMeshes';
 import { DrakkenEffectSystem } from './drakkenEffects';
 import { SpacecraftScene } from './spacecraftScene';
+import { DrakkenLanding, type LandingBody } from './drakkenLanding';
+import { Settlements } from './settlements';
+import { createWorldSurfaceMaterial } from '../visual/worldSurface';
+import { getDefaultAssetForStrain } from './drakkenRegistry';
 import { createStarGlowTexture } from './textures';
 
 function createTurbulentGasTexture(
@@ -142,8 +146,19 @@ export class SystemScene {
 
   private readonly starMat: THREE.ShaderMaterial;
   private readonly unfallenStarCoronaInner: THREE.Sprite;
-  private readonly starsilk: StarsilkRibbonRig;
+  private readonly starsilk: StarsilkFlow;
+  private lastSimTime = 0;
+  private readonly primeSource: DeathSource = { id: 'fallenstar_prime', position: new THREE.Vector3(), radius: 10 };
   private readonly emitterColors = new Map<string, THREE.Color>();
+  private readonly campaignResetHooks: (() => void)[] = [];
+  private readonly landing = new DrakkenLanding();
+  private settlements: Settlements | null = null;
+  private readonly surfaceMats = new Map<SystemBodyId, THREE.ShaderMaterial>();
+  private readonly tmpNull = new THREE.Vector3();
+  private readonly tmpCryo = new THREE.Vector3();
+  private readonly tmpRocky = new THREE.Vector3();
+  private readonly landingBody: LandingBody = { center: new THREE.Vector3(), radius: 1, spin: 0, gaseous: false };
+  private readonly landingPose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
   private readonly atmospheres = new Map<SystemBodyId, ScatteringAtmosphere>();
   private readonly starsilkOrigin = new THREE.Vector3(0, 0, 0);
   private readonly unfallenStarCoronaOuter: THREE.Sprite;
@@ -242,9 +257,15 @@ export class SystemScene {
     this.unfallenStarCoronaOuter.scale.set(175, 175, 1);
     this.group.add(this.unfallenStarCoronaOuter);
 
-    // Spawn shell kept inside Fallenstar Prime's orbit (r = 58) so strands never tangle the planet.
-    this.starsilk = createStarsilkRibbon(18, 303, 110);
+    // Starsilk is born only from death: strands leave dying worlds and drift into the star.
+    this.starsilk = new StarsilkFlow(18, 303);
     this.group.add(this.starsilk.group);
+    this.campaignResetHooks.push(() => {
+      this.starsilk.reset();
+      this.landing.reset();
+      this.settlements?.reset();
+      this.lastSimTime = 0;
+    });
 
     const solarPoint = new THREE.PointLight(0xfff4e0, 2.8, 0, 0);
     solarPoint.position.set(0, 0, 0);
@@ -459,8 +480,51 @@ export class SystemScene {
     return out;
   }
 
+  /** Hook for campaign-history visuals (Starsilk flows, landings, colony) to reset. */
+  public resetCampaignVisuals(): void {
+    this.campaignResetHooks.forEach((h) => h());
+  }
+
+  /**
+   * Detailed procedural surfaces for the other worlds (lit by the shared rig), and the smaller
+   * civilisations that Nullthorn takes out.
+   */
+  private attachSurfaces(rig: StellarLightRig): void {
+    const specs: [SystemBodyId, 'gas' | 'rocky' | 'ice', number, [string, string, string, string]][] = [
+      ['donor_gas_giant', 'gas', 211, ['#3a2416', '#9a6a40', '#e2b882', '#c0502a']],
+      ['surviving_gas_giant', 'gas', 137, ['#1c2a3e', '#4f7298', '#a9c9e6', '#eef5ff']],
+      ['inner_rocky_world', 'rocky', 59, ['#3a2418', '#8a5a3c', '#c99a6c', '#ff5a1e']],
+      ['outer_cryo_world', 'ice', 83, ['#7d8ea0', '#c8d8e6', '#eef6ff', '#8a5a40']],
+    ];
+    for (const [id, kind, seed, palette] of specs) {
+      const mesh = this.bodyMeshes.get(id);
+      if (!mesh) continue;
+      const old = mesh.material as THREE.MeshStandardMaterial;
+      old.map?.dispose();
+      old.dispose();
+      const mat = createWorldSurfaceMaterial({ kind, seed, palette, rig });
+      mesh.material = mat;
+      this.surfaceMats.set(id, mat);
+    }
+    // The wireframe scar shell is replaced by fractures in the rocky surface itself.
+    const rocky = this.bodyMeshes.get('inner_rocky_world');
+    rocky?.children.filter((c) => (c as THREE.Mesh).material === this.rockyScarMat).forEach((c) => rocky.remove(c));
+
+    this.settlements = new Settlements(rig);
+    const rockyMat = this.surfaceMats.get('inner_rocky_world');
+    if (rockyMat) this.settlements.attachRocky(rockyMat);
+    this.group.add(this.settlements.group);
+    this.raycastTargets.push(this.settlements.colonyMesh);
+  }
+
+  /** Strike origins (settlements taken out) since the last call, for the event bus. */
+  public consumeSettlementStrikes(): THREE.Vector3[] {
+    return this.settlements?.consumeStrikes() ?? [];
+  }
+
   /** Scattering atmospheres for the gas giants (donor density follows extraction). */
   public attachAtmospheres(rig: StellarLightRig): void {
+    this.attachSurfaces(rig);
     const specs: [SystemBodyId, THREE.ColorRepresentation, number][] = [
       ['donor_gas_giant', '#ffc98a', 0.5],
       ['surviving_gas_giant', '#a8c8ff', 0.4],
@@ -526,13 +590,65 @@ export class SystemScene {
     this.effects.forEachActiveBeam((target, color) => rig.submitEmitter(target, color, 1.1, 2.2));
   }
 
+  private readonly sizeCache = new Map<string, number>();
+  private creatureSize(id: DrakkenStrainId): number {
+    let v = this.sizeCache.get(id);
+    if (v === undefined) {
+      try {
+        v = getDefaultAssetForStrain(id).targetSize;
+      } catch {
+        v = 5;
+      }
+      this.sizeCache.set(id, v);
+    }
+    return v;
+  }
+
+  /** Visual surface of a body right now: centre, radius (after stripping), spin, gaseous. */
+  private resolveLandingBody(
+    campaign: DrakkenCampaignState,
+    bodyId: SystemBodyId | undefined,
+    planetRotationAngle: number,
+  ): LandingBody | null {
+    if (!bodyId) return null;
+    const body = campaign.bodies[bodyId];
+    if (!body) return null;
+    const lb = this.landingBody;
+    lb.center.set(body.position.x, body.position.y, body.position.z);
+    if (bodyId === 'fallenstar_prime') {
+      lb.radius = body.radius;
+      lb.spin = planetRotationAngle;
+      lb.gaseous = false;
+      return lb;
+    }
+    const mesh = this.bodyMeshes.get(bodyId);
+    if (!mesh) return null;
+    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+    lb.radius = mesh.geometry.boundingSphere!.radius * mesh.scale.x;
+    lb.spin = mesh.rotation.y;
+    lb.gaseous = bodyId === 'donor_gas_giant' || bodyId === 'surviving_gas_giant';
+    return lb;
+  }
+
+  /** World position of a Drakken's visual (after landing offsets), for camera focus. */
+  public getDrakkenWorldPosition(id: string, out: THREE.Vector3): THREE.Vector3 | null {
+    const h = this.drakkenHandles.get(id as DrakkenStrainId);
+    return h ? h.group.getWorldPosition(out) : null;
+  }
+
   public getRaycastTargets(): THREE.Object3D[] {
     return [...this.raycastTargets, ...this.spacecraft.getRaycastTargets()];
   }
 
-  public update(campaign: DrakkenCampaignState, simTime: number, dt: number): void {
+  public update(campaign: DrakkenCampaignState, simTime: number, dt: number, planetRotationAngle = 0): void {
     this.starMat.uniforms.uTime.value = simTime;
-    // Starsilk drifts lazily inward to The Unfallen Star's centre (ambient canon, never weaponised).
+    // Starsilk: Fallenstar Prime's dead leave as strands and drift into The Unfallen Star.
+    const simDt = Math.max(0, simTime - this.lastSimTime);
+    this.lastSimTime = simTime;
+    const primeBody = campaign.bodies.fallenstar_prime;
+    this.primeSource.position.set(primeBody.position.x, primeBody.position.y, primeBody.position.z);
+    this.primeSource.radius = primeBody.radius;
+    this.starsilk.recordPopulation(this.primeSource, 1 - primeBody.biosphereHarvestedRatio, simDt, simTime, this.starsilkOrigin);
     this.starsilk.update(simTime, this.starsilkOrigin);
     this.updateAtmospheres(campaign);
     const pulse = 1 + Math.sin(simTime * 0.9) * 0.03;
@@ -634,17 +750,58 @@ export class SystemScene {
         unit.position.z + unit.heading.z,
       );
       handle.group.lookAt(targetVec);
+      // Working Drakken stand on the world they are changing (visual layer; sim untouched).
+      const pose = this.landingPose;
+      pose.position.copy(handle.group.position);
+      pose.quaternion.copy(handle.group.quaternion);
+      this.landing.apply(
+        unit.id,
+        unit.activityState,
+        this.resolveLandingBody(campaign, unit.targetBodyId, planetRotationAngle),
+        this.creatureSize(unit.id),
+        simTime,
+        simDt,
+        pose,
+      );
+      handle.group.position.copy(pose.position);
+      handle.group.quaternion.copy(pose.quaternion);
       handle.update(unit, simTime, dt);
     }
 
     // Update strain-specific interaction effects & Starsilk fleet
     this.effects.update(campaign, this.drakkenHandles, simTime);
     this.spacecraft.update(campaign, simTime);
+
+    // Procedural surfaces animate with sim time; the donor's envelope tears as it is stripped.
+    this.surfaceMats.forEach((m) => {
+      m.uniforms.uTime.value = simTime;
+    });
+    const donorSurf = this.surfaceMats.get('donor_gas_giant');
+    if (donorSurf) donorSurf.uniforms.uDepletion.value = this.donorDepletionUniform.value;
+    const rockySurf = this.surfaceMats.get('inner_rocky_world');
+    if (rockySurf) rockySurf.uniforms.uScar.value = Math.min(1, campaign.bodies.inner_rocky_world.tectonicScarring * 5);
+    if (this.settlements) {
+      const nt = campaign.units.find((u) => u.id === '031_nullthorn');
+      const ntHandle = this.drakkenHandles.get('031_nullthorn');
+      const ntVisible = !!nt && nt.activityState !== 'deep_space_staging' && !!ntHandle?.group.visible;
+      const cryo = campaign.bodies.outer_cryo_world;
+      const rockyB = campaign.bodies.inner_rocky_world;
+      this.settlements.update({
+        simTime,
+        cryoCenter: this.tmpCryo.set(cryo.position.x, cryo.position.y, cryo.position.z),
+        rockyCenter: this.tmpRocky.set(rockyB.position.x, rockyB.position.y, rockyB.position.z),
+        rockyRadius: rockyB.radius,
+        nullthorn: ntVisible && ntHandle ? ntHandle.group.getWorldPosition(this.tmpNull) : null,
+        starsilk: this.starsilk,
+        starCenter: this.starsilkOrigin,
+      });
+    }
   }
 
   public dispose(): void {
     this.starsilk.dispose();
     this.atmospheres.forEach((a) => a.dispose());
+    this.settlements?.dispose();
     this.drakkenHandles.forEach((h) => h.dispose());
     this.drakkenHandles.clear();
     this.effects.dispose();

@@ -247,6 +247,18 @@ const worldbuilder = new WorldbuilderController(
     onToggleCanonPlay: () => {
       isPlaying = !isPlaying;
     },
+    onSetCanonSpeed: (speed) => {
+      simSpeed = speed;
+    },
+    onRestartCanon: () => {
+      engine.reset(engine.scenario, 303);
+      milestoneTracker.reset();
+      observatory.hideWhisper();
+      selectedPacketId = null;
+      scene.setFollowedPacketId(null);
+      scene.resetCampaignVisuals();
+      isPlaying = true;
+    },
     onCanonOverview: () => {
       cameraMode = 'overview';
       scene.setCameraMode('overview');
@@ -424,6 +436,7 @@ requestAnimationFrame(animate);
     scene.setCameraMode(mode);
   },
   isFreeExplore: () => scene.isFreeExplore(),
+  focusOn: (target: Parameters<typeof scene.focusOn>[0]) => scene.focusOn(target),
   inspectIntercept: (kind: 'body' | 'drakken' | 'spacecraft' | 'segment' | 'packet', id: string) =>
     observatory.openIntercept(kind, id),
   getObservatoryStats: () => discoveryLedger.getStats(),
