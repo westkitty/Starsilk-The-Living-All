@@ -1,8 +1,35 @@
 import * as THREE from 'three';
 import { STAR_LIGHT_INTENSITY, STARSILK_LIGHTING_GLSL, StellarLightRig } from '../visual/lightRig';
+import { createScatteringAtmosphere, type ScatteringAtmosphere } from '../visual/atmosphere';
 
 /** Fallback rig for callers that do not supply one (tests, previews). */
 const DEFAULT_RIG = new StellarLightRig();
+
+let coronaTexture: THREE.DataTexture | null = null;
+/** Exponential corona falloff (bright core edge, long faint tail). */
+function getCoronaTexture(): THREE.DataTexture {
+  if (coronaTexture) return coronaTexture;
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5) / size - 0.5;
+      const dy = (y + 0.5) / size - 0.5;
+      const r = Math.sqrt(dx * dx + dy * dy) * 2; // 0 centre … 1 edge
+      const ang = Math.atan2(dy, dx);
+      const streamers = 1 + 0.18 * Math.sin(ang * 7.0) * Math.sin(ang * 3.0 + 1.3);
+      const v = r < 1 ? Math.exp(-r * 5.5 * (1 / streamers)) * (1 - r) : 0;
+      const i = (y * size + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 255;
+      data[i + 3] = Math.round(Math.min(1, v * 1.6) * 255);
+    }
+  }
+  coronaTexture = new THREE.DataTexture(data, size, size);
+  coronaTexture.needsUpdate = true;
+  coronaTexture.magFilter = THREE.LinearFilter;
+  coronaTexture.minFilter = THREE.LinearFilter;
+  return coronaTexture;
+}
 import type { CelestialBodyConfig, StarConfig } from './types';
 
 export interface StarVisualRig {
@@ -62,19 +89,31 @@ const STAR_FRAG = `
                    mix(hash(i+vec3(0,1,1)), hash(i+vec3(1,1,1)), f.x), f.y), f.z);
   }
 
+  float fbm3(vec3 p) {
+    return noise(p) * 0.5 + noise(p * 2.03) * 0.3 + noise(p * 4.1) * 0.2;
+  }
+
   void main() {
-    vec3 nPos = normalize(vObjPos) * 5.2;
-    float t = uTime * uSpeed * 0.38;
-    float g1 = noise(nPos + vec3(t, -t * 0.6, t * 0.3));
-    float g2 = noise(nPos * 2.6 - vec3(t * 0.8, t * 0.4, 0.0));
-    float g3 = noise(nPos * 5.4 + vec3(0.0, t * 1.1, -t * 0.5));
-    float gran = g1 * 0.55 + g2 * 0.3 + g3 * 0.15;
-    float spot = smoothstep(0.24, 0.13, g2);
+    vec3 n = normalize(vObjPos);
+    float t = uTime * uSpeed * 0.22;
+    // Granulation: small, low-contrast convection cells that slowly boil.
+    float gran = fbm3(n * 26.0 + vec3(t, -t * 0.7, t * 0.4));
+    // Supergranulation & faculae: broad, faint brightness variation.
+    float sup = fbm3(n * 5.0 - vec3(t * 0.25, 0.0, t * 0.18));
+    // A few small, dark sunspots with penumbrae (rare, never crater-like).
+    float spotField = noise(n * 3.2 + vec3(7.1, 2.3, t * 0.05));
+    float umbra = (1.0 - smoothstep(0.045, 0.085, spotField));
+    float penumbra = (1.0 - smoothstep(0.07, 0.13, spotField)) - umbra;
 
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float limb = pow(max(0.04, dot(normalize(vNormal), viewDir)), 0.52);
-    vec3 hot = uColor * (1.35 + gran * 0.72);
-    vec3 col = mix(hot * 0.36, hot, limb) * (1.0 - spot * 0.62);
+    float mu = clamp(dot(normalize(vNormal), viewDir), 0.0, 1.0);
+    // Quadratic limb darkening (u1 = 0.6, u2 = 0.2) with reddening toward the limb.
+    float limb = 1.0 - 0.6 * (1.0 - mu) - 0.2 * (1.0 - mu) * (1.0 - mu);
+    vec3 core = mix(uColor, vec3(1.0), 0.35) * 1.45;
+    vec3 edge = uColor * vec3(1.0, 0.78, 0.6) * 0.9;
+    vec3 col = mix(edge, core, mu) * limb;
+    col *= 0.93 + gran * 0.14 + (sup - 0.5) * 0.08;
+    col *= 1.0 - umbra * 0.7 - penumbra * 0.3;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -98,6 +137,7 @@ export function createStarVisual(cfg: StarConfig): StarVisualRig {
   const sphere = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius, 48, 32), photosphereMat);
   group.add(sphere);
 
+  // Thin chromosphere rim (only at the very limb) — never an opaque shell.
   const coronaMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -107,38 +147,44 @@ export function createStarVisual(cfg: StarConfig): StarVisualRig {
     vertexShader: `
       varying vec3 vNormal;
       varying vec3 vWorldPos;
-      varying vec3 vObjPos;
       void main() {
-        vObjPos = position;
-        vNormal = normalize(normalMatrix * normal);
+        vNormal = normalize(mat3(modelMatrix) * normal);
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
-      uniform float uTime;
       uniform vec3 uColor;
       uniform float uIntensity;
       varying vec3 vNormal;
       varying vec3 vWorldPos;
-      varying vec3 vObjPos;
       void main() {
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float rim = pow(max(0.0, 1.0 - abs(dot(normalize(vNormal), viewDir))), 2.5);
-        float flare = 0.8 + 0.2 * sin(vObjPos.x * 1.3 + uTime * 1.4) * cos(vObjPos.y * 1.7 - uTime * 1.1);
-        gl_FragColor = vec4(uColor * 1.55 * flare, rim * 0.72 * uIntensity);
+        float rim = 1.0 - abs(dot(normalize(vNormal), viewDir));
+        float a = pow(rim, 7.0) * 0.55 * uIntensity;
+        gl_FragColor = vec4(uColor * vec3(1.0, 0.7, 0.55) * 1.3 * a, 1.0);
       }
     `,
     transparent: true,
     blending: THREE.AdditiveBlending,
-    side: THREE.BackSide,
+    side: THREE.FrontSide,
     depthWrite: false,
   });
-
-  const corona = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.32, 36, 24), coronaMat);
-  const prominenceShell = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.14, 32, 20), coronaMat);
-  group.add(corona, prominenceShell);
+  const chromosphere = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.025, 48, 32), coronaMat);
+  // Corona: camera-facing exponential glow (soft, no hard edge).
+  const glowMat = new THREE.SpriteMaterial({
+    map: getCoronaTexture(),
+    color: color.clone().lerp(new THREE.Color(1, 1, 1), 0.25),
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    opacity: Math.min(1, 0.55 * cfg.coronaIntensity + 0.25),
+  });
+  const corona = new THREE.Sprite(glowMat);
+  corona.scale.setScalar(cfg.radius * 5.2);
+  const prominenceShell = chromosphere;
+  group.add(chromosphere, corona);
 
   const light = new THREE.PointLight(color, STAR_LIGHT_INTENSITY, 0, 0); // compressed-scale policy: no in-system falloff
   group.add(light);
@@ -152,10 +198,11 @@ export function createStarVisual(cfg: StarConfig): StarVisualRig {
       photosphereMat.uniforms.uTime.value = time;
       coronaMat.uniforms.uTime.value = time;
       prominenceShell.rotation.y = time * 0.08;
+      corona.material.rotation = time * 0.01;
     },
     dispose() {
       sphere.geometry.dispose();
-      corona.geometry.dispose();
+      glowMat.dispose();
       prominenceShell.geometry.dispose();
       photosphereMat.dispose();
       coronaMat.dispose();
@@ -269,11 +316,11 @@ ${STARSILK_LIGHTING_GLSL}
     }
 
     // Twilight band (warm terminator), dimmed inside eclipse shadow
-    float term = smoothstep(0.24, -0.02, ndl) * smoothstep(-0.26, 0.02, ndl);
+    float term = (1.0 - smoothstep(-0.02, 0.24, ndl)) * smoothstep(-0.26, 0.02, ndl);
     lit += mix(vec3(0.95, 0.38, 0.16), uAtmoColor, 0.35) * term * 0.22 * sunVis;
 
     // Night-side city lights for inhabited worlds (also switch on inside eclipse shadow)
-    float darkness = max(smoothstep(0.08, -0.25, ndl), 1.0 - sunVis);
+    float darkness = max((1.0 - smoothstep(-0.25, 0.08, ndl)), 1.0 - sunVis);
     if (uInhabited > 0.5 && nVal > uOcean * 0.85) {
       float city = smoothstep(0.68, 0.78, fine) * darkness;
       lit += vec3(1.0, 0.78, 0.38) * city * 0.95 * (1.0 - uScar * 0.85);
@@ -377,42 +424,21 @@ export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRi
     group.add(cloudMesh);
   }
 
-  let atmoMesh: THREE.Mesh | null = null;
+  // Atmospheres That Obey Their Star: single-scattering shell lit by the shared rig.
+  let atmosphere: ScatteringAtmosphere | null = null;
   if (cfg.atmosphereDensity > 0.02) {
-    const aMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(cfg.atmosphereColor) },
-        uDensity: { value: cfg.atmosphereDensity },
-      },
-      vertexShader: `
-        varying vec3 vNormal;
-        varying vec3 vWorldPos;
-        void main() {
-          vNormal = normalize(normalMatrix * normal);
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uDensity;
-        varying vec3 vNormal;
-        varying vec3 vWorldPos;
-        void main() {
-          vec3 viewDir = normalize(cameraPosition - vWorldPos);
-          float fres = pow(max(0.0, 1.0 - abs(dot(normalize(vNormal), viewDir))), 2.6);
-          gl_FragColor = vec4(uColor * 1.2, fres * 0.78 * uDensity);
-        }
-      `,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      side: THREE.BackSide,
-      depthWrite: false,
+    atmosphere = createScatteringAtmosphere({
+      planetRadius: cfg.radius,
+      atmosphereRadius: cfg.radius * (cfg.planetType === 'gas_giant' ? 1.06 : 1.085),
+      color: cfg.atmosphereColor,
+      density: cfg.atmosphereDensity,
+      haze: cfg.planetType === 'volcanic' ? 0.8 : cfg.planetType === 'gas_giant' ? 0.5 : 0.25,
+      rig,
     });
-    atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.085, 36, 24), aMat);
-    group.add(atmoMesh);
+    group.add(atmosphere.mesh);
   }
+  const atmoMesh = atmosphere?.mesh ?? null;
+  const atmoCenter = new THREE.Vector3();
 
   const scarMesh = new THREE.Mesh(
     new THREE.RingGeometry(cfg.radius * 1.15, cfg.radius * 1.55, 48),
@@ -447,12 +473,15 @@ export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRi
       surfaceMat.uniforms.uScar.value = next.scarLevel;
       surfaceMat.uniforms.uInhabited.value = next.inhabitedLights ? 1 : 0;
       surfaceMat.uniforms.uAtmoColor.value.set(next.atmosphereColor);
+      atmosphere?.setDensity(next.atmosphereDensity);
+      atmosphere?.setColor(next.atmosphereColor);
       if (cloudMat) cloudMat.uniforms.uCoverage.value = next.cloudCoverage;
       (scarMesh.material as THREE.MeshBasicMaterial).opacity =
         next.scarLevel > 0.5 ? (next.scarLevel - 0.5) * 0.7 : 0;
     },
     update(dt: number, time: number, starPos: THREE.Vector3) {
       surfaceMat.uniforms.uTime.value = time;
+      if (atmosphere) atmosphere.update(group.getWorldPosition(atmoCenter));
       surfaceMat.uniforms.uStarPos.value.copy(starPos);
       surfaceMesh.rotation.y += dt * currentCfg.rotationSpeed;
       if (cloudMesh && cloudMat) {
@@ -468,10 +497,7 @@ export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRi
         cloudMesh.geometry.dispose();
         (cloudMesh.material as THREE.Material).dispose();
       }
-      if (atmoMesh) {
-        atmoMesh.geometry.dispose();
-        (atmoMesh.material as THREE.Material).dispose();
-      }
+      atmosphere?.dispose();
       scarMesh.geometry.dispose();
       (scarMesh.material as THREE.Material).dispose();
     },

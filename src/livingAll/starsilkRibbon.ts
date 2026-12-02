@@ -178,7 +178,7 @@ const STARSILK_FRAG = /* glsl */ `
   varying float vVis;
   varying float vStyle;
 
-  float h1(float n) { return fract(sin(n * 12.9898 + uSeed * 78.233) * 43758.5453); }
+  float h1(float n) { return fract(sin(mod(n, 1024.0) * 12.9898 + uSeed * 78.233) * 43758.5453); }
 
   // A barcode lane: cells of varying width, each a bar of random thickness.
   float bars(float x, float scale, float fill, float salt) {
@@ -190,7 +190,7 @@ const STARSILK_FRAG = /* glsl */ `
   }
 
   void main() {
-    if (vVis < 0.01) discard;
+    if (!(vVis >= 0.01)) discard;
     float x = vUv.x;
     // Layered irregular transverse stripes (material-fixed: they travel with the ribbon).
     float coarse = bars(x, 0.55, 0.55, 1.0);
@@ -205,7 +205,7 @@ const STARSILK_FRAG = /* glsl */ `
 
     // Faint longitudinal threads and slightly brighter edges.
     float y = vUv.y;
-    float threads = smoothstep(0.035, 0.0, abs(y - 0.33)) + smoothstep(0.035, 0.0, abs(y - 0.67));
+    float threads = (1.0 - smoothstep(0.0, 0.035, abs(y - 0.33))) + (1.0 - smoothstep(0.0, 0.035, abs(y - 0.67)));
     float edge = smoothstep(0.38, 0.5, abs(y - 0.5));
     col += uBright * (threads * 0.18 + edge * 0.22);
 
@@ -214,8 +214,9 @@ const STARSILK_FRAG = /* glsl */ `
     float density = mix(gapAlpha, 1.0, bar);
     col = mix(col, mix(col, uBright, 0.35), vStyle * bar * 0.6);
     float alpha = vVis * density * (0.94 - 0.12 * (1.0 - edge)) * (1.0 - uWithdraw);
-    if (alpha < 0.02) discard;
-    gl_FragColor = vec4(col * 1.18, alpha);
+    // Guard against any non-finite intermediate (bloom would smear it into blocks).
+    if (!(alpha >= 0.02)) discard;
+    gl_FragColor = vec4(clamp(col * 1.18, 0.0, 4.0), clamp(alpha, 0.0, 1.0));
   }
 `;
 

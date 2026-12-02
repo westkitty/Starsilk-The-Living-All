@@ -416,6 +416,7 @@ requestAnimationFrame(animate);
 (window as unknown as Record<string, unknown>).__BLOOD_RING_DEBUG__ = {
   getMetrics: () => scene.getRenderMetrics(),
   getDrawBreakdown: (depth?: number) => scene.getDrawBreakdown(depth),
+  setNamedVisible: (name: string, visible: boolean) => scene.setNamedVisible(name, visible),
   swapDrakkenAsset: (strainId: Parameters<typeof scene.swapDrakkenAsset>[0], assetId: string) =>
     scene.swapDrakkenAsset(strainId, assetId),
   setCameraMode: (mode: CameraMode) => {

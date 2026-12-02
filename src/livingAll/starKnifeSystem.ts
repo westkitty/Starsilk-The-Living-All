@@ -21,7 +21,7 @@ const BH_FRAG = `
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
     float ndv = abs(dot(normalize(vNormal), viewDir));
     float photonRing = pow(max(0.0, 1.0 - ndv), 6.5);
-    float innerEdge = smoothstep(0.28, 0.0, ndv);
+    float innerEdge = (1.0 - smoothstep(0.0, 0.28, ndv));
     float shimmer = 0.85 + 0.15 * sin(uTime * 6.0 + vWorldPos.x * 0.7 - vWorldPos.z * 0.7);
     vec3 ringCol = mix(vec3(0.18, 0.72, 1.0), vec3(1.0, 0.42, 0.25), innerEdge) * shimmer * 2.2;
     vec3 col = mix(vec3(0.0, 0.0, 0.0), ringCol, photonRing);
@@ -64,8 +64,8 @@ const DISK_FRAG = `
     float n2 = noise(vec2(r * 22.0 - uTime * 2.2, spiral * 3.0));
     float streak = sin(spiral * 3.0 + n1 * 4.0) * 0.5 + 0.5;
 
-    float innerHot = smoothstep(0.45, 0.22, r);
-    float outerFade = smoothstep(1.0, 0.42, r) * smoothstep(0.22, 0.26, r);
+    float innerHot = (1.0 - smoothstep(0.22, 0.45, r));
+    float outerFade = (1.0 - smoothstep(0.42, 1.0, r)) * smoothstep(0.22, 0.26, r);
 
     vec3 coreWhite = vec3(0.85, 0.96, 1.0);
     vec3 azureShear = vec3(0.12, 0.68, 1.0);

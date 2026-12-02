@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createFiniteGuardPass } from '../visual/finiteGuard';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -8,6 +9,11 @@ import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js
 import { createCinematicGradePass } from './cinematicGradePass';
 import { PLANET_RADIUS, RING_RADIUS, SEGMENT_COUNT } from '../sim/types';
 import { StellarLightRig } from '../visual/lightRig';
+import { createScatteringAtmosphere, setAtmosphereQuality, type ScatteringAtmosphere } from '../visual/atmosphere';
+
+/** Fallenstar Prime's natural sky before the invasion converts it. */
+const PRIME_SKY = new THREE.Color(0.32, 0.6, 1.0);
+const PRIME_CONVERTED_SKY = new THREE.Color(0.62, 0.95, 0.42);
 import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
 import { applyMaterialStandard, materialFamilyFor } from '../visual/materialStandard';
 import { setDrakkenMaterialHook } from './drakkenMeshes';
@@ -40,6 +46,7 @@ export class OrbitalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
   public readonly lightRig = new StellarLightRig();
+  private primeAtmosphere!: ScatteringAtmosphere;
   private readonly events = new SpatialEventBus();
   private readonly trauma = new CameraTrauma(0.35, 0.012, 0.8);
   private lastActiveGroup: number | null = null;
@@ -151,6 +158,7 @@ export class OrbitalScene {
     // Post-processing: Restrained HDR Bloom + Filmic Observatory Grade + OutputPass
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(createFiniteGuardPass());
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.56, 0.85);
     this.composer.addPass(this.bloomPass);
     this.cinematicGradePass = createCinematicGradePass();
@@ -352,7 +360,7 @@ export class OrbitalScene {
           vec4 city = texture2D(uCityMap, vUv);
           if (city.a < 0.01) discard;
           float ndotl = dot(normalize(vWorldNormal), normalize(uSunDir));
-          float nightMask = smoothstep(0.08, -0.24, ndotl);
+          float nightMask = (1.0 - smoothstep(-0.24, 0.08, ndotl));
           float extinguishEdge = 1.0 - uSurvivalRatio;
           float alive = smoothstep(extinguishEdge - 0.08, extinguishEdge + 0.08, city.a) * smoothstep(0.0, 0.08, uSurvivalRatio);
           vec3 col = city.rgb * nightMask * alive * 2.1;
@@ -427,7 +435,7 @@ export class OrbitalScene {
           float cloud = texture2D(uStormMap, vUv).a;
           if (cloud < 0.62) discard;
           float ndotl = dot(normalize(vWorldNormal), normalize(uSunDir));
-          float nightSide = smoothstep(0.12, -0.25, ndotl);
+          float nightSide = (1.0 - smoothstep(-0.25, 0.12, ndotl));
           if (nightSide < 0.05) discard;
           vec2 cell = floor(vUv * vec2(36.0, 18.0));
           float bucket = floor(uTime * 4.5);
@@ -495,7 +503,9 @@ export class OrbitalScene {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.planetGroup.add(new THREE.Mesh(frontAtmoGeo, this.frontAtmoMat));
+    // Replaced by the shared single-scattering atmosphere (Visual Proposal #3); kept unattached
+    // so legacy uniform updates stay harmless.
+    frontAtmoGeo.dispose();
 
     // Outer BackSide atmospheric limb halo (strictly on sunlit limb, no cartoon blue night outline)
     const atmoGeo = new THREE.SphereGeometry(PLANET_RADIUS + 0.34, 48, 36);
@@ -530,7 +540,16 @@ export class OrbitalScene {
       side: THREE.BackSide,
       depthWrite: false,
     });
-    this.planetGroup.add(new THREE.Mesh(atmoGeo, this.backAtmoMat));
+    atmoGeo.dispose();
+    this.primeAtmosphere = createScatteringAtmosphere({
+      planetRadius: PLANET_RADIUS,
+      atmosphereRadius: PLANET_RADIUS + 0.34,
+      color: PRIME_SKY,
+      density: 1.0,
+      haze: 0.2,
+      rig: this.lightRig,
+    });
+    this.primeSystemGroup.add(this.primeAtmosphere.mesh);
 
     this.primeSystemGroup.add(this.planetGroup);
 
@@ -564,6 +583,7 @@ export class OrbitalScene {
 
     this.systemScene = new SystemScene();
     this.scene.add(this.systemScene.group);
+    this.systemScene.attachAtmospheres(this.lightRig);
 
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
@@ -822,6 +842,19 @@ export class OrbitalScene {
   /** Quality tier → local emitter budget. */
   public setLightQuality(presetId: string): void {
     this.lightRig.setQuality(presetId);
+    setAtmosphereQuality(presetId);
+  }
+
+  /** Perf/visual triage: show or hide every object with the given name. Returns the count. */
+  public setNamedVisible(name: string, visible: boolean): number {
+    let n = 0;
+    this.scene.traverse((o) => {
+      if (o.name === name) {
+        o.visible = visible;
+        n++;
+      }
+    });
+    return n;
   }
 
   /** Visible renderable objects grouped by top-level scene child (perf triage). */
@@ -864,6 +897,13 @@ export class OrbitalScene {
     this.tmpPrimePos.set(primePos.x, primePos.y, primePos.z);
     this.primeSystemGroup.position.copy(this.tmpPrimePos);
     this.syncLightRig(engine);
+    this.primeAtmosphere.update(this.tmpPrimePos);
+    {
+      // The invasion converts Prime's air: hue drifts toward a toxic green and haze thickens.
+      const conv = engine.campaign.bodies.fallenstar_prime.atmosphereConverted;
+      this.primeAtmosphere.setColor(PRIME_SKY.clone().lerp(PRIME_CONVERTED_SKY, conv));
+      this.primeAtmosphere.setHaze(0.2 + conv * 0.9);
+    }
 
     // Compute dynamic vector from Fallenstar Prime toward The Unfallen Star (0,0,0)
     this.tmpSunDir.set(-primePos.x, -primePos.y, -primePos.z);

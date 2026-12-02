@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createFiniteGuardPass } from '../visual/finiteGuard';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -31,6 +32,7 @@ import { evaluateEllipticalOrbitPoint, sampleOrbitTrajectory } from '../cartogra
 import type { AnimationLodTier, EntityAnimatorHandle } from '../cartographer/entityArticulation';
 import { TouchInteractionEngine } from '../cartographer/touchEngine';
 import { STAR_LIGHT_INTENSITY, StellarLightRig, type StellarSource } from '../visual/lightRig';
+import { setAtmosphereQuality } from '../visual/atmosphere';
 import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
 import { updateEmissiveActivity } from '../visual/materialStandard';
 import { bindCanvasInput } from '../cartographer/canvasInputBinding';
@@ -194,6 +196,7 @@ export class WorldbuilderScene {
     const initH = Math.max(1, hostEl.clientHeight || window.innerHeight);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(createFiniteGuardPass());
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.54, 0.85);
     this.composer.addPass(this.bloomPass);
     this.cinematicGradePass = createCinematicGradePass();
@@ -527,7 +530,10 @@ export class WorldbuilderScene {
 
   /** R33: quality preset caps pixel ratio (on top of the render profile's cap) and bloom. */
   public applyQuality(spec: { id?: string; pixelRatioCap: number; bloomEnabled: boolean }): void {
-    if (spec.id) this.lightRig.setQuality(spec.id);
+    if (spec.id) {
+      this.lightRig.setQuality(spec.id);
+      setAtmosphereQuality(spec.id);
+    }
     this.qualityPixelCap = spec.pixelRatioCap;
     this.bloomPass.enabled = spec.bloomEnabled;
     this.applyPixelRatio();

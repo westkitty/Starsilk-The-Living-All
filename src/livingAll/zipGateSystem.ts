@@ -24,7 +24,7 @@ const PORTAL_FRAG = `
     float ang = atan(c.y, c.x);
     float swirl = sin(ang * 5.0 - uTime * 3.5 + r * 12.0) * 0.5 + 0.5;
     float depthRing = sin(r * 18.0 - uTime * 4.5) * 0.5 + 0.5;
-    float core = smoothstep(0.45, 0.0, r);
+    float core = (1.0 - smoothstep(0.0, 0.45, r));
     float rim = smoothstep(0.7, 0.98, r);
 
     vec3 col = mix(uColor * 0.35, vec3(0.65, 0.96, 1.0), swirl * 0.55 + depthRing * 0.35 + core * 0.5);

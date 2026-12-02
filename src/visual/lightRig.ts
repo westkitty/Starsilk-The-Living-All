@@ -253,8 +253,18 @@ export class StellarLightRig {
       disposables.push(geo);
       mats.push(mat);
     }
+    // PMREMGenerator changes the renderer's viewport/scissor; restore them, otherwise the next
+    // frame is drawn into a sub-rectangle and the rest of the screen stays black.
+    const viewport = renderer.getViewport(new THREE.Vector4());
+    const scissor = renderer.getScissor(new THREE.Vector4());
+    const scissorTest = renderer.getScissorTest();
+    const target = renderer.getRenderTarget();
     const rt = pmrem.fromScene(env, 0.035);
     pmrem.dispose();
+    renderer.setRenderTarget(target);
+    renderer.setViewport(viewport);
+    renderer.setScissor(scissor);
+    renderer.setScissorTest(scissorTest);
     disposables.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     return rt;

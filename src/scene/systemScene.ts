@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
 import type { StellarLightRig } from '../visual/lightRig';
+import { createScatteringAtmosphere, type ScatteringAtmosphere } from '../visual/atmosphere';
 import { dominantEmissive } from '../visual/renderBudget';
 import {
   DrakkenCampaignState,
@@ -141,6 +142,7 @@ export class SystemScene {
   private readonly unfallenStarCoronaInner: THREE.Sprite;
   private readonly starsilk: StarsilkRibbonRig;
   private readonly emitterColors = new Map<string, THREE.Color>();
+  private readonly atmospheres = new Map<SystemBodyId, ScatteringAtmosphere>();
   private readonly starsilkOrigin = new THREE.Vector3(0, 0, 0);
   private readonly unfallenStarCoronaOuter: THREE.Sprite;
   private readonly donorDepletionUniform = { value: 0.0 };
@@ -454,6 +456,38 @@ export class SystemScene {
     return out;
   }
 
+  /** Scattering atmospheres for the gas giants (donor density follows extraction). */
+  public attachAtmospheres(rig: StellarLightRig): void {
+    const specs: [SystemBodyId, THREE.ColorRepresentation, number][] = [
+      ['donor_gas_giant', '#ffc98a', 0.5],
+      ['surviving_gas_giant', '#a8c8ff', 0.4],
+    ];
+    for (const [id, color, haze] of specs) {
+      const mesh = this.bodyMeshes.get(id);
+      if (!mesh) continue;
+      mesh.geometry.computeBoundingSphere();
+      const r = mesh.geometry.boundingSphere!.radius;
+      const atm = createScatteringAtmosphere({ planetRadius: r, atmosphereRadius: r * 1.06, color, density: 1, haze, rig });
+      mesh.add(atm.mesh);
+      this.atmospheres.set(id, atm);
+    }
+  }
+
+  private updateAtmospheres(campaign: DrakkenCampaignState): void {
+    const c = new THREE.Vector3();
+    this.atmospheres.forEach((atm, id) => {
+      const mesh = this.bodyMeshes.get(id);
+      if (!mesh) return;
+      atm.update(mesh.getWorldPosition(c));
+      // Scale the shell with the body (meshes are scaled as they are stripped).
+      const s = new THREE.Vector3();
+      mesh.getWorldScale(s);
+      atm.material.uniforms.uRp.value = (atm.mesh.geometry as THREE.SphereGeometry).parameters.radius / 1.06 * s.x;
+      atm.material.uniforms.uRa.value = (atm.mesh.geometry as THREE.SphereGeometry).parameters.radius * s.x;
+      atm.setDensity(campaign.bodies[id].atmosphericMassRatio);
+    });
+  }
+
   /** Working Drakken light their surroundings through the shared rig (Shared Light and Matter). */
   public submitLightEmitters(rig: StellarLightRig, campaign: DrakkenCampaignState): void {
     const pos = new THREE.Vector3();
@@ -481,6 +515,7 @@ export class SystemScene {
     this.starMat.uniforms.uTime.value = simTime;
     // Starsilk drifts lazily inward to The Unfallen Star's centre (ambient canon, never weaponised).
     this.starsilk.update(simTime, this.starsilkOrigin);
+    this.updateAtmospheres(campaign);
     const pulse = 1 + Math.sin(simTime * 0.9) * 0.03;
     this.unfallenStarCoronaInner.scale.set(92 * pulse, 92 * pulse, 1);
     this.unfallenStarCoronaOuter.scale.set(175 * (2 - pulse), 175 * (2 - pulse), 1);
@@ -590,6 +625,7 @@ export class SystemScene {
 
   public dispose(): void {
     this.starsilk.dispose();
+    this.atmospheres.forEach((a) => a.dispose());
     this.drakkenHandles.forEach((h) => h.dispose());
     this.drakkenHandles.clear();
     this.effects.dispose();
