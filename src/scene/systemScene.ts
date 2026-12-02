@@ -4,7 +4,7 @@ import type { StellarLightRig } from '../visual/lightRig';
 import { createScatteringAtmosphere, type ScatteringAtmosphere } from '../visual/atmosphere';
 import type { FieldSource } from '../visual/environmentField';
 import { getDraxisEntry } from '../draxis/draxisRegistry';
-import { dominantEmissive } from '../visual/renderBudget';
+import { dominantEmissive, getSoftGlowTexture } from '../visual/renderBudget';
 import {
   DrakkenCampaignState,
   DrakkenStrainId,
@@ -406,8 +406,9 @@ export class SystemScene {
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
     const pMat = new THREE.PointsMaterial({
+      map: getSoftGlowTexture(),
       color: 0x8be2ff,
-      size: 1.4,
+      size: 1.8,
       transparent: true,
       opacity: 0.0,
       blending: THREE.AdditiveBlending,

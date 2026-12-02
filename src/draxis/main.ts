@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { optimizeModelForRendering } from '../visual/renderBudget';
 import { StellarLightRig } from '../visual/lightRig';
+import { LINER_LENGTH_METERS, createLinerGeometry } from '../visual/scaleAndDepth';
 import { applyMaterialStandard, materialFamilyFor, type EmissiveChannel } from '../visual/materialStandard';
 import {
   DRAXIS_ARCHETYPES,
@@ -150,6 +151,11 @@ class DraxisLabApp {
   private isolationMode: DraxisIsolationMode = 'full';
   private lightingPreset: DraxisLightingPreset = 'in_situ';
   private readonly lightRig = new StellarLightRig();
+  /** Scale witness: a 400 m liner at true relative size beside the creature (environment lab). */
+  private readonly scaleWitness = new THREE.Mesh(
+    createLinerGeometry(),
+    new THREE.MeshStandardMaterial({ color: 0xd6dee9, roughness: 0.4, metalness: 0.6, emissive: 0x9fe8ff, emissiveIntensity: 0.25 }),
+  );
   private inSituEnv: THREE.WebGLRenderTarget | null = null;
 
   private scaleState: DraxisScaleState = {
@@ -603,6 +609,26 @@ class DraxisLabApp {
   }
 
   private primaryAnimatorChannels: EmissiveChannel[] = [];
+
+  /**
+   * Places the scale witness beside the creature: a liner whose length is the creature's
+   * displayed size × (400 m / canonical metres). An 18 km titan dwarfs it; a 950 m strain
+   * is barely two liners long.
+   */
+  private updateScaleWitness(): void {
+    const show = this.mode === 'environment' && Boolean(this.primaryModelRoot);
+    this.scaleWitness.visible = show;
+    if (!show || !this.primaryModelRoot) return;
+    const meters = this.selectedEntry.visualContract?.canonicalScaleMeters || 1000;
+    const box = new THREE.Box3().setFromObject(this.primaryModelRoot);
+    const size = box.getSize(new THREE.Vector3());
+    const creatureSize = Math.max(size.x, size.y, size.z) || 1;
+    const linerLen = Math.max(0.02, creatureSize * (LINER_LENGTH_METERS / meters));
+    this.scaleWitness.scale.setScalar(linerLen);
+    this.scaleWitness.position.set(box.min.x - Math.max(0.3, linerLen * 0.6), box.max.y + linerLen * 0.25, box.min.z + size.z * 0.25);
+    this.scaleWitness.rotation.y = Math.PI / 2;
+    if (!this.scaleWitness.parent) this.scene.add(this.scaleWitness);
+  }
 
   /** Material standard + shared rig injection for every model DRAXIS shows. */
   private prepareMaterials(root: THREE.Object3D, entry: DraxisModelEntry): EmissiveChannel[] {
@@ -1179,6 +1205,7 @@ class DraxisLabApp {
       }
       this.primaryAnimator.update(dt);
       this.envSystem.field.setTime(this.simClock);
+      this.updateScaleWitness();
       const contact = this.selectedEntry.sockets.contact;
       const contactWorld = contact ? this.primaryModelRoot.localToWorld(new THREE.Vector3(...contact.position)) : null;
       this.envSystem.setContactPoint(contactWorld);

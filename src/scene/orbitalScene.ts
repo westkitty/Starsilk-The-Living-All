@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { createFiniteGuardPass } from '../visual/finiteGuard';
+import { createLensingPass, projectLens, type ScreenLens } from '../visual/lensingPass';
+import { createZodiacalBand } from '../visual/scaleAndDepth';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -9,6 +11,7 @@ import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js
 import { createCinematicGradePass } from './cinematicGradePass';
 import { PLANET_RADIUS, RING_RADIUS, SEGMENT_COUNT } from '../sim/types';
 import { StellarLightRig } from '../visual/lightRig';
+import { getSoftGlowTexture } from '../visual/renderBudget';
 import { PlanetaryMemory, createMemoryUniforms, injectPlanetaryMemory, memoryKindForEffect } from '../visual/planetaryMemory';
 import { createScatteringAtmosphere, setAtmosphereQuality, type ScatteringAtmosphere } from '../visual/atmosphere';
 
@@ -48,6 +51,7 @@ export class OrbitalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
   public readonly lightRig = new StellarLightRig();
+  private readonly lensingPass = createLensingPass();
   private primeAtmosphere!: ScatteringAtmosphere;
   /** Planetary Memory: Fallenstar Prime records where and how it was worked. */
   public readonly primeMemory = new PlanetaryMemory();
@@ -165,6 +169,7 @@ export class OrbitalScene {
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(createFiniteGuardPass());
+    this.composer.addPass(this.lensingPass);
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.56, 0.85);
     this.composer.addPass(this.bloomPass);
     this.cinematicGradePass = createCinematicGradePass();
@@ -591,6 +596,8 @@ export class OrbitalScene {
     this.systemScene = new SystemScene();
     this.scene.add(this.systemScene.group);
     this.systemScene.attachAtmospheres(this.lightRig);
+    // Real Distance: the system's dust plane catches forward-scattered starlight.
+    this.scene.add(createZodiacalBand(340, this.lightRig, this.field));
 
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
@@ -714,7 +721,8 @@ export class OrbitalScene {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const mat = new THREE.PointsMaterial({
-      size: 0.16,
+      map: getSoftGlowTexture(), // soft round dust instead of hard squares
+      size: 0.22,
       vertexColors: true,
       transparent: true,
       opacity: 0.38,
@@ -1094,6 +1102,18 @@ export class OrbitalScene {
 
     this.controls.update();
     this.stepEvents(engine, realDeltaSeconds);
+    // Real Gravity: working lensing-kind Drakken (e.g. Nullthorn) bend the stars behind them.
+    {
+      const lenses: ScreenLens[] = [];
+      for (const unit of engine.campaign.units) {
+        if (unit.activityState !== 'active' && unit.activityState !== 'transferring') continue;
+        if (getDraxisEntry(unit.id)?.effectProfile?.kind !== 'gravitational_lensing') continue;
+        const l = projectLens(this.camera, new THREE.Vector3(unit.position.x, unit.position.y, unit.position.z), 2.4, 0.22);
+        if (l) lenses.push(l);
+      }
+      const size = this.renderer.getSize(new THREE.Vector2());
+      this.lensingPass.setLenses(lenses, size.x / Math.max(1, size.y));
+    }
     this.trauma.reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
     this.trauma.apply(this.camera);
     this.composer.render();

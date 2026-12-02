@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createMulberry32, hash1D } from '../sim/prng';
 import { createFiniteGuardPass } from '../visual/finiteGuard';
+import { createLensingPass, projectLens, type ScreenLens } from '../visual/lensingPass';
+import { OrbitalTraffic, createZodiacalBand, lanesForBody, type TrafficLane } from '../visual/scaleAndDepth';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -117,6 +119,11 @@ export class WorldbuilderScene {
   private onStylusStroke?: (points: [number, number, number][], pressures: number[]) => void;
   private disposeInput: (() => void) | null = null;
   private qualityPixelCap = 2;
+  private readonly lensingPass = createLensingPass();
+  private readonly blackHoleRadii = new Map<string, number>();
+  private readonly traffic = new OrbitalTraffic(30, 0.22);
+  private readonly trafficCenters = new Map<string, THREE.Vector3>();
+  private zodiacal: THREE.Mesh | null = null;
   private readonly events = new SpatialEventBus();
   public readonly field = new EnvironmentField(1, 0.25, 0.05);
   private readonly trauma = new CameraTrauma(0.9, 0.025, 0.7);
@@ -196,12 +203,14 @@ export class WorldbuilderScene {
 
     this.starfield = this.buildStarfield();
     this.scene.add(this.starfield);
+    this.scene.add(this.traffic.group);
 
     const initW = hostEl.clientWidth || window.innerWidth;
     const initH = Math.max(1, hostEl.clientHeight || window.innerHeight);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(createFiniteGuardPass());
+    this.composer.addPass(this.lensingPass);
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.54, 0.85);
     this.composer.addPass(this.bloomPass);
     this.cinematicGradePass = createCinematicGradePass();
@@ -526,6 +535,61 @@ export class WorldbuilderScene {
     });
   }
 
+  /** Real Distance: traffic around inhabited worlds (scale witnesses) and the zodiacal band. */
+  private buildScaleAndDepth(sys: StarSystemDefinition, collapsed: boolean): void {
+    this.trafficCenters.clear();
+    const lanes: TrafficLane[] = [];
+    if (!collapsed) {
+      sys.bodies.forEach((b, i) => {
+        const civil = b.inhabitedLights || b.planetType === 'inhabited' || b.planetType === 'oceanic' || b.planetType === 'terrestrial';
+        if (!civil) return;
+        const center = new THREE.Vector3();
+        this.trafficCenters.set(b.id, center);
+        lanes.push(...lanesForBody(center, b.radius, (sys.seed ?? 1) * 131 + i * 17, b.inhabitedLights ? 4 : 2));
+      });
+    }
+    this.traffic.setLanes(lanes);
+    if (this.zodiacal) {
+      this.scene.remove(this.zodiacal);
+      this.zodiacal.geometry.dispose();
+      (this.zodiacal.material as THREE.Material).dispose();
+      this.zodiacal = null;
+    }
+    if (!collapsed && sys.stars.length > 0) {
+      const extent = Math.max(80, ...sys.bodies.map((b) => b.orbit.semiMajorAxis * 1.35));
+      this.zodiacal = createZodiacalBand(extent, this.lightRig, this.field);
+      this.zodiacal.position.y = sys.stars[0].position[1];
+      this.scene.add(this.zodiacal);
+    }
+  }
+
+  private updateTraffic(): void {
+    this.trafficCenters.forEach((center, id) => {
+      this.bodies.get(id)?.rig.group.getWorldPosition(center);
+    });
+    this.traffic.update(this.simTime);
+  }
+
+  /** Real Gravity: black holes and lensing-kind Drakken bend the background. */
+  private updateLenses(): void {
+    const lenses: ScreenLens[] = [];
+    const tmp = new THREE.Vector3();
+    this.camera.updateMatrixWorld();
+    this.blackHoles.forEach((bh, id) => {
+      const l = projectLens(this.camera, bh.group.getWorldPosition(tmp), (this.blackHoleRadii.get(id) ?? 5) * 2.6, 1);
+      if (l) lenses.push(l);
+    });
+    this.entities.forEach((ent) => {
+      if (!ent.cfg.effectEnabled || ent.cfg.kind !== 'drakken' || !ent.cfg.visible) return;
+      if (getDraxisEntry(ent.cfg.assetId)?.effectProfile?.kind !== 'gravitational_lensing') return;
+      const l = projectLens(this.camera, ent.visual.group.getWorldPosition(tmp), 1.4 * ent.cfg.scale * ent.cfg.effectReach, 0.22 * Math.min(1.5, ent.cfg.effectIntensity));
+      if (l) lenses.push(l);
+    });
+    lenses.sort((a, b) => b.thetaE * b.strength - a.thetaE * a.strength);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    this.lensingPass.setLenses(lenses, size.x / Math.max(1, size.y));
+  }
+
   /** The Flux Field: stellar outflow, body wells, black-hole infall, Drakken vortices, event fronts. */
   private syncEnvironmentField(collapsed: boolean): void {
     const tmp = new THREE.Vector3();
@@ -696,6 +760,7 @@ export class WorldbuilderScene {
         const bh = createBlackHoleRig(s.radius, s.position);
         this.scene.add(bh.group);
         this.blackHoles.set(s.id, bh);
+        this.blackHoleRadii.set(s.id, s.radius);
       } else {
         const rig = createStarVisual(s);
         this.scene.add(rig.group);
@@ -734,6 +799,7 @@ export class WorldbuilderScene {
     }
 
     this.refreshLightEnvironment();
+    this.buildScaleAndDepth(sys, collapsed);
 
     for (const e of sys.entities) {
       if (!this.loadCoordinator.isCurrent(token)) return;
@@ -1099,6 +1165,8 @@ export class WorldbuilderScene {
     }
 
     this.stepEvents(dt);
+    this.updateLenses();
+    this.updateTraffic();
 
     // Cause & Consequence: band-limited trauma applied for this frame only (no drift).
     this.trauma.reducedMotion = prefersReducedMotion();
@@ -1301,6 +1369,7 @@ export class WorldbuilderScene {
     this.ribbons.clear();
     this.blackHoles.forEach((b) => { this.scene.remove(b.group); b.dispose(); });
     this.blackHoles.clear();
+    this.blackHoleRadii.clear();
     this.zipGates.forEach((g) => { this.scene.remove(g.group); g.dispose(); });
     this.zipGates.clear();
     this.bodies.forEach((b) => {
@@ -1319,6 +1388,7 @@ export class WorldbuilderScene {
   }
 
   public dispose(): void {
+    this.traffic.dispose();
     this.disposeInput?.();
     this.disposeInput = null;
     this.setAnnotationOverlays([]);

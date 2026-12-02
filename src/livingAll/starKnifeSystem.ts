@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createMulberry32 } from '../sim/prng';
+import { getSoftGlowTexture } from '../visual/renderBudget';
 
 const BH_VERT = `
   varying vec3 vNormal;
@@ -138,20 +139,54 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   // Double-bent gravitational lensing halo (Interstellar-style vertical photon arc)
   const lensingHalo = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.35, radius * 0.08, 12, 64), lensingHaloMat);
 
-  const jetMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
+  // Polar jet: soft view-dependent rim that fades near the hole (seen end-on it used to
+  // become a filled blue disc covering the black horizon).
+  const jetMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.55 } },
+    vertexShader: `
+      varying vec3 vN; varying vec3 vW; varying float vH;
+      void main() {
+        vH = uv.y;
+        vN = normalize(mat3(modelMatrix) * normal);
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime; uniform float uOpacity;
+      varying vec3 vN; varying vec3 vW; varying float vH;
+      void main() {
+        vec3 v = normalize(cameraPosition - vW);
+        float rim = pow(1.0 - abs(dot(normalize(vN), v)), 2.2);
+        float along = smoothstep(0.0, 0.25, vH) * (1.0 - smoothstep(0.55, 1.0, vH));
+        float knots = 0.75 + 0.25 * sin(vH * 40.0 - uTime * 6.0);
+        gl_FragColor = vec4(vec3(0.35, 0.75, 1.0) * rim * along * knots * uOpacity, 1.0);
+      }
+    `,
     transparent: true,
-    opacity: 0.18,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const polarJet = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.14, radius * 1.4, radius * 9.5, 16, 1, true), jetMat);
 
-  const shockMat = new THREE.MeshBasicMaterial({
-    color: 0x7dd3fc,
+  // Shock front: soft gradient band (not a flat opaque annulus).
+  const shockMat = new THREE.ShaderMaterial({
+    uniforms: { opacity: { value: 0.9 }, uInner: { value: radius * 0.9 }, uOuter: { value: radius * 1.4 } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `
+      uniform float opacity; uniform float uInner; uniform float uOuter; varying vec3 vP;
+      void main() {
+        float r = length(vP.xy);
+        float mid = (uInner + uOuter) * 0.5;
+        float w = (uOuter - uInner) * 0.5;
+        float band = exp(-pow((r - mid) / (w * 0.55), 2.0));
+        float leading = smoothstep(mid - w, mid + w * 0.6, r);
+        gl_FragColor = vec4(vec3(0.6, 0.85, 1.0) * band * (0.4 + 0.6 * leading) * opacity, 1.0);
+      }
+    `,
     transparent: true,
-    opacity: 0.9,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -187,6 +222,7 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   debrisGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   debrisGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const debrisMat = new THREE.PointsMaterial({
+    map: getSoftGlowTexture(),
     size: Math.max(0.45, radius * 0.08),
     vertexColors: true,
     transparent: true,
@@ -197,7 +233,9 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   const debrisPoints = new THREE.Points(debrisGeo, debrisMat);
   debrisPoints.frustumCulled = false;
 
-  group.add(horizon, disk, lensingHalo, polarJet, shockRing, debrisPoints);
+  // The torus 'lensing halo' is retired: real screen-space lensing bends the background.
+  lensingHalo.visible = false;
+  group.add(horizon, disk, polarJet, shockRing, debrisPoints);
 
   let shockAge = 0;
   let burstCursor = 0;
@@ -229,12 +267,13 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
       diskMat.uniforms.uTime.value = time;
       lensingHalo.rotation.y = time * 0.35;
       polarJet.rotation.y = -time * 0.8;
+      jetMat.uniforms.uTime.value = time;
 
       shockAge += dt;
       if (shockAge < 2.2) {
         shockRing.visible = true;
         shockRing.scale.setScalar(1 + shockAge * 9.5);
-        shockMat.opacity = Math.max(0, 0.95 * (1 - shockAge / 2.2));
+        shockMat.uniforms.opacity.value = Math.max(0, 0.95 * (1 - shockAge / 2.2));
       } else {
         shockRing.visible = false;
       }
