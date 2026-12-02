@@ -259,7 +259,7 @@ ${STARSILK_LIGHTING_GLSL}
     vec3 L = ssPrimaryStarDir(vWorldPos);
     float ndl = dot(N, L);
     float sunVis = uSsStarCount > 0 ? ssOcclusion(vWorldPos, uSsStarPos[0], uSsStarRadius[0]) : 1.0;
-    vec3 lit = albedo * (starLight + uSsAmbient + uSsFlash + ssEmitterDiffuse(vWorldPos, N));
+    vec3 lit = albedo * (starLight + uSsAmbient + uSsFlash + ssEmitterDiffuse(vWorldPos, N) + ssWaveLight(vWorldPos));
 
     // Ocean sun-glint (primary star, eclipse-aware)
     if (seaMask > 0.5 && ndl > 0.0) {
@@ -314,7 +314,7 @@ ${STARSILK_LIGHTING_GLSL}
     if (alpha < 0.02) discard;
 
     vec3 N = normalize(vWorldNormal);
-    vec3 light = ssStarDiffuse(vWorldPos, N) + uSsAmbient * 2.0 + uSsFlash;
+    vec3 light = ssStarDiffuse(vWorldPos, N) + uSsAmbient * 2.0 + uSsFlash + ssWaveLight(vWorldPos);
     gl_FragColor = vec4(vec3(0.92, 0.96, 1.0) * light, alpha);
   }
 `;

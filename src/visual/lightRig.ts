@@ -44,6 +44,18 @@ uniform vec3 uSsEmitPos[${SS_MAX_EMITTERS}];
 uniform vec4 uSsEmitColor[${SS_MAX_EMITTERS}];
 uniform vec3 uSsAmbient;
 uniform vec3 uSsFlash;
+// Travelling light front (Cause & Consequence): xyz origin, w front radius.
+uniform vec4 uSsWave;
+uniform vec4 uSsWaveColor; // rgb * intensity, w = front thickness
+
+vec3 ssWaveLight(vec3 p) {
+  if (uSsWaveColor.w <= 0.0) return vec3(0.0);
+  float d = distance(p, uSsWave.xyz) - uSsWave.w;
+  float band = exp(-(d * d) / (uSsWaveColor.w * uSsWaveColor.w));
+  // Behind the front a faint afterglow lingers.
+  float after = d < 0.0 ? 0.12 * exp(d / (uSsWaveColor.w * 6.0)) : 0.0;
+  return uSsWaveColor.rgb * (band + after);
+}
 
 // Soft analytic occlusion of a spherical light by spherical occluders. The occluder that
 // contains (or nearly contains) the shaded point is the point's own body and is skipped.
@@ -127,7 +139,16 @@ export class StellarLightRig {
     uSsEmitColor: { value: Array.from({ length: SS_MAX_EMITTERS }, () => new THREE.Vector4()) },
     uSsAmbient: { value: new THREE.Vector3(0.012, 0.014, 0.02) },
     uSsFlash: { value: new THREE.Vector3() },
+    uSsWave: { value: new THREE.Vector4() },
+    uSsWaveColor: { value: new THREE.Vector4() },
   };
+
+  /** Light front sweeping outward from an event (0 thickness disables it). */
+  public setWave(origin: THREE.Vector3, frontRadius: number, thickness: number, color: THREE.ColorRepresentation, intensity: number): void {
+    const c = new THREE.Color(color);
+    this.uniforms.uSsWave.value.set(origin.x, origin.y, origin.z, frontRadius);
+    this.uniforms.uSsWaveColor.value.set(c.r * intensity, c.g * intensity, c.b * intensity, intensity > 0.001 ? thickness : 0);
+  }
 
   private emitterBudget = SS_MAX_EMITTERS;
   private pendingEmitters: { pos: THREE.Vector3; color: THREE.Vector4; weight: number }[] = [];
@@ -278,7 +299,7 @@ export class StellarLightRig {
     reflectedLight.directDiffuse *= ssOcc;
     reflectedLight.directSpecular *= ssOcc;
     vec3 ssN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
-    reflectedLight.directDiffuse += diffuseColor.rgb * (ssEmitterDiffuse(vSsWorldPos, ssN) + uSsAmbient + uSsFlash);
+    reflectedLight.directDiffuse += diffuseColor.rgb * (ssEmitterDiffuse(vSsWorldPos, ssN) + uSsAmbient + uSsFlash + ssWaveLight(vSsWorldPos));
   }`,
         );
     };

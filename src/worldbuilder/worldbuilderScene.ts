@@ -30,7 +30,8 @@ import { LocationLoadCoordinator, type LocationLoadToken } from '../cartographer
 import { evaluateEllipticalOrbitPoint, sampleOrbitTrajectory } from '../cartographer/orbitalTruth';
 import type { AnimationLodTier, EntityAnimatorHandle } from '../cartographer/entityArticulation';
 import { TouchInteractionEngine } from '../cartographer/touchEngine';
-import { StellarLightRig, type StellarSource } from '../visual/lightRig';
+import { STAR_LIGHT_INTENSITY, StellarLightRig, type StellarSource } from '../visual/lightRig';
+import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
 import { updateEmissiveActivity } from '../visual/materialStandard';
 import { bindCanvasInput } from '../cartographer/canvasInputBinding';
 
@@ -110,6 +111,9 @@ export class WorldbuilderScene {
   private onStylusStroke?: (points: [number, number, number][], pressures: number[]) => void;
   private disposeInput: (() => void) | null = null;
   private qualityPixelCap = 2;
+  private readonly events = new SpatialEventBus();
+  private readonly trauma = new CameraTrauma(0.9, 0.025, 0.7);
+  private pendingCollapse: { event: SpatialEvent; onCollapsed?: () => void } | null = null;
   private annotationGroup = new THREE.Group();
   private strokePreview = new THREE.Line(
     new THREE.BufferGeometry(),
@@ -779,6 +783,83 @@ export class WorldbuilderScene {
     return restored;
   }
 
+  /**
+   * Staged Star Knife sequence: Starsilk is pulled taut and withdrawn (anticipation), the star
+   * convulses and dims (escalation), then the collapse, flash and a light front that reaches
+   * near bodies before far ones (climax → aftermath). Returns false when not permitted.
+   */
+  public beginStarKnifeSequence(onCollapsed?: () => void): boolean {
+    if (!this.system || this.system.isCanon || this.system.locationMeta?.starCollapsed || this.pendingCollapse) return false;
+    const first = this.stars.values().next().value as { cfg: StarConfig; rig: StarVisualRig } | undefined;
+    if (!first) return false;
+    const origin = first.rig.group.getWorldPosition(new THREE.Vector3());
+    const ev = this.events.publish({
+      type: 'star_collapse',
+      origin,
+      energy: 1.6,
+      radius: first.cfg.radius * 6,
+      propagationSpeed: 45,
+      color: '#d6ecff',
+    });
+    this.pendingCollapse = { event: ev, onCollapsed };
+    return true;
+  }
+
+  public getEventBus(): SpatialEventBus {
+    return this.events;
+  }
+
+  private stepEvents(dt: number): void {
+    this.events.step(dt);
+    this.trauma.step(dt);
+    const now = this.events.now();
+
+    // Pre-collapse: Starsilk withdrawn, star convulses and dims.
+    if (this.pendingCollapse) {
+      const ev = this.pendingCollapse.event;
+      const lt = now - ev.t0;
+      const rel = releaseTime(ev.envelope);
+      const k = Math.min(1, lt / rel);
+      this.ribbons.forEach((r) => r.setWithdrawn(k * k));
+      this.stars.forEach((st) => {
+        const convulse = 1 + Math.sin(lt * (18 + 40 * k)) * 0.035 * k - 0.08 * k * k;
+        st.rig.group.scale.setScalar(convulse);
+        st.rig.light.intensity = STAR_LIGHT_INTENSITY * (1 - 0.6 * k);
+      });
+      this.trauma.atLeast(0.25 * k);
+      if (lt >= rel) {
+        const done = this.pendingCollapse.onCollapsed;
+        this.pendingCollapse = null;
+        this.triggerStarKnifeCollapse();
+        this.trauma.add(0.95);
+        done?.();
+      }
+    }
+
+    // Strongest live event drives the travelling light front and the global flash.
+    let lead: SpatialEvent | null = null;
+    let leadEnergy = 0;
+    for (const e of this.events.active()) {
+      this.trauma.atLeast(this.events.intensityAt(e, this.camera.position) * 0.7);
+      const since = now - e.t0 - releaseTime(e.envelope);
+      if (since < 0) continue;
+      const strength = e.energy * Math.exp(-since / Math.max(0.3, e.envelope.aftermath * 0.35));
+      if (strength > leadEnergy) {
+        lead = e;
+        leadEnergy = strength;
+      }
+    }
+    if (lead) {
+      const since = now - lead.t0 - releaseTime(lead.envelope);
+      this.lightRig.setWave(lead.origin, this.events.frontRadius(lead), lead.radius * 0.5, lead.color, leadEnergy * 0.9);
+      const climax = since < lead.envelope.climax ? 1 - since / lead.envelope.climax : 0;
+      this.lightRig.setFlash(lead.color, climax * 0.35 * lead.energy);
+    } else {
+      this.lightRig.setWave(new THREE.Vector3(), 0, 0, 0x000000, 0);
+      this.lightRig.setFlash(0x000000, 0);
+    }
+  }
+
   public hasPreCollapseCheckpoint(): boolean {
     return this.preCollapseSnapshot !== null;
   }
@@ -793,6 +874,14 @@ export class WorldbuilderScene {
     if (!res.ok || !res.destinationGate) return { ok: false, reason: res.reason };
 
     gate.setState('traversal');
+    this.events.publish({
+      type: 'gate_traversal',
+      origin: gate.group.getWorldPosition(new THREE.Vector3()),
+      energy: 0.55,
+      radius: 6,
+      propagationSpeed: 30,
+      color: '#7bf4ff',
+    });
     const destRig = this.zipGates.get(res.destinationGate.id);
     destRig?.setState('traversal');
 
@@ -939,18 +1028,18 @@ export class WorldbuilderScene {
       this.placementMarker.scale.setScalar(Math.max(0.2, this.camera.position.distanceTo(this.placementMarker.position) * 0.025));
     }
 
-    if (collapsed && this.collapseElapsed < 2.0 && !prefersReducedMotion()) {
-      const shake = (1 - this.collapseElapsed / 2.0) * 0.45;
-      this.camera.position.x += (Math.random() - 0.5) * shake;
-      this.camera.position.y += (Math.random() - 0.5) * shake;
-    }
+    this.stepEvents(dt);
 
+    // Cause & Consequence: band-limited trauma applied for this frame only (no drift).
+    this.trauma.reducedMotion = prefersReducedMotion();
+    this.trauma.apply(this.camera);
     if (this.renderProfile === 'low_resource') {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.cinematicGradePass.uniforms.uTime.value = this.simTime;
       this.composer.render();
     }
+    this.trauma.restore(this.camera);
 
     (window as unknown as Record<string, unknown>).__WORLDBUILDER_DEBUG__ = {
       systemId: this.system?.id ?? null,

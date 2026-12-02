@@ -8,6 +8,7 @@ import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js
 import { createCinematicGradePass } from './cinematicGradePass';
 import { PLANET_RADIUS, RING_RADIUS, SEGMENT_COUNT } from '../sim/types';
 import { StellarLightRig } from '../visual/lightRig';
+import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
 import { applyMaterialStandard, materialFamilyFor } from '../visual/materialStandard';
 import { setDrakkenMaterialHook } from './drakkenMeshes';
 import { getDraxisEntry } from '../draxis/draxisRegistry';
@@ -39,6 +40,10 @@ export class OrbitalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
   public readonly lightRig = new StellarLightRig();
+  private readonly events = new SpatialEventBus();
+  private readonly trauma = new CameraTrauma(0.35, 0.012, 0.8);
+  private lastActiveGroup: number | null = null;
+  private lastAnchored = false;
   private envRebuiltAt = -Infinity;
   private readonly tmpMoonPos = new THREE.Vector3();
   private readonly bloomPass: UnrealBloomPass;
@@ -761,6 +766,59 @@ export class OrbitalScene {
     }
   }
 
+  /** Canon happenings published on the shared event bus (Cause & Consequence). */
+  private stepEvents(engine: OrbitalConstructionEngine, dt: number): void {
+    const group = engine.campaign.activeGroup;
+    if (group !== this.lastActiveGroup) {
+      if (this.lastActiveGroup !== null && group > this.lastActiveGroup) {
+        // A new invasion wave announces itself from deep space beyond Prime.
+        this.events.publish({
+          type: 'group_arrival',
+          origin: this.tmpPrimePos.clone().addScaledVector(this.tmpSunDir, -38),
+          energy: 0.45,
+          radius: 14,
+          propagationSpeed: 26,
+          color: '#9fc4ff',
+        });
+      }
+      this.lastActiveGroup = group;
+    }
+    const anchored = engine.isRingthroatAnchored();
+    if (anchored && !this.lastAnchored) {
+      this.events.publish({
+        type: 'ring_anchor',
+        origin: this.tmpPrimePos.clone(),
+        energy: 0.7,
+        radius: PLANET_RADIUS * 2.2,
+        propagationSpeed: 14,
+        color: '#ff3b45',
+      });
+    }
+    this.lastAnchored = anchored;
+
+    this.events.step(dt);
+    this.trauma.step(dt);
+    let lead: SpatialEvent | null = null;
+    let leadStrength = 0;
+    const now = this.events.now();
+    for (const e of this.events.active()) {
+      this.trauma.atLeast(this.events.intensityAt(e, this.camera.position) * 0.45);
+      const since = now - e.t0 - releaseTime(e.envelope);
+      if (since < 0) continue;
+      const strength = e.energy * Math.exp(-since / Math.max(0.3, e.envelope.aftermath * 0.35));
+      if (strength > leadStrength) {
+        lead = e;
+        leadStrength = strength;
+      }
+    }
+    if (lead) this.lightRig.setWave(lead.origin, this.events.frontRadius(lead), lead.radius * 0.4, lead.color, leadStrength * 0.6);
+    else this.lightRig.setWave(this.tmpPrimePos, 0, 0, 0x000000, 0);
+  }
+
+  public getEventBus(): SpatialEventBus {
+    return this.events;
+  }
+
   /** Quality tier → local emitter budget. */
   public setLightQuality(presetId: string): void {
     this.lightRig.setQuality(presetId);
@@ -950,7 +1008,11 @@ export class OrbitalScene {
     }
 
     this.controls.update();
+    this.stepEvents(engine, realDeltaSeconds);
+    this.trauma.reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    this.trauma.apply(this.camera);
     this.composer.render();
+    this.trauma.restore(this.camera);
   }
 
   private onPointerDown = (e: PointerEvent): void => {
