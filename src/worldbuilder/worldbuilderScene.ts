@@ -119,6 +119,10 @@ export class WorldbuilderScene {
   private onStylusStroke?: (points: [number, number, number][], pressures: number[]) => void;
   private disposeInput: (() => void) | null = null;
   private qualityPixelCap = 2;
+  private followId: string | null = null;
+  private lastFollowPos: THREE.Vector3 | null = null;
+  private flyTo: { fromPos: THREE.Vector3; fromTarget: THREE.Vector3; offset: THREE.Vector3; t: number } | null = null;
+  private lastTap: { x: number; y: number; t: number } | null = null;
   private readonly lensingPass = createLensingPass();
   private readonly blackHoleRadii = new Map<string, number>();
   private readonly traffic = new OrbitalTraffic(30, 0.22);
@@ -163,9 +167,16 @@ export class WorldbuilderScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
+    // Navigation: zoom toward the cursor; dragging while anchored keeps following the anchor
+    // (free orbit around a moving body) instead of dropping it.
+    this.controls.zoomToCursor = true;
+    this.controls.zoomSpeed = 1.2;
+    this.controls.screenSpacePanning = true;
     this.controls.addEventListener('start', () => {
+      if (this.cameraDirector.state.anchorId) this.followId = this.cameraDirector.state.anchorId;
       this.cameraDirector.state.aimId = null;
       this.cameraDirector.state.anchorId = null;
+      this.flyTo = null;
     });
 
     this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
@@ -297,6 +308,14 @@ export class WorldbuilderScene {
 
   private handleCanvasTap(x: number, y: number): void {
     if (this.transformControls.dragging) return;
+    // Double-tap / double-click: fly to what's under the finger, or release on empty space.
+    const now = performance.now();
+    if (this.lastTap && now - this.lastTap.t < 360 && Math.hypot(x - this.lastTap.x, y - this.lastTap.y) < 30) {
+      this.lastTap = null;
+      this.focusObject(this.pickFocusAt(x, y));
+      return;
+    }
+    this.lastTap = { x, y, t: now };
     const ray = new THREE.Raycaster();
     ray.setFromCamera(this.canvasNdc(x, y), this.camera);
     const targets: THREE.Object3D[] = [
@@ -1073,6 +1092,83 @@ export class WorldbuilderScene {
     }
   }
 
+  /** Radius of a focusable object (for fly-to distance and surface clamp). */
+  private focusRadius(id: string): number {
+    return (
+      this.stars.get(id)?.cfg.radius ??
+      this.bodies.get(id)?.cfg.radius ??
+      (this.entities.get(id) ? 1.6 * (this.entities.get(id)!.cfg.scale || 1) : undefined) ??
+      (this.blackHoleRadii.get(id) ?? 2)
+    );
+  }
+
+  /** Fly to and keep following an object (double-tap / double-click). */
+  public focusObject(id: string | null): void {
+    if (!id) {
+      this.followId = null;
+      this.flyTo = null;
+      this.controls.minDistance = 0.3;
+      return;
+    }
+    const pos = new THREE.Vector3();
+    if (!this.resolveWorldPosition(id, pos)) return;
+    const r = this.focusRadius(id);
+    const dir = this.camera.position.clone().sub(this.controls.target);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0.4, 1);
+    dir.normalize();
+    this.cameraDirector.state.anchorId = null;
+    this.cameraDirector.state.aimId = null;
+    this.followId = id;
+    this.flyTo = {
+      fromPos: this.camera.position.clone(),
+      fromTarget: this.controls.target.clone(),
+      offset: dir.multiplyScalar(r * 3.6 + 2),
+      t: 0,
+    };
+  }
+
+  private stepFollowAndFly(dt: number): void {
+    if (!this.followId) {
+      this.lastFollowPos = null;
+      return;
+    }
+    const pos = new THREE.Vector3();
+    if (!this.resolveWorldPosition(this.followId, pos)) {
+      this.followId = null;
+      return;
+    }
+    const r = this.focusRadius(this.followId);
+    if (this.flyTo) {
+      this.flyTo.t = Math.min(1, this.flyTo.t + dt / 1.4);
+      const e = this.flyTo.t * this.flyTo.t * (3 - 2 * this.flyTo.t);
+      this.controls.target.lerpVectors(this.flyTo.fromTarget, pos, e);
+      this.camera.position.lerpVectors(this.flyTo.fromPos, pos.clone().add(this.flyTo.offset), e);
+      if (this.flyTo.t >= 1) this.flyTo = null;
+    } else if (this.lastFollowPos) {
+      const delta = pos.clone().sub(this.lastFollowPos);
+      this.camera.position.add(delta);
+      this.controls.target.add(delta);
+    }
+    this.lastFollowPos = (this.lastFollowPos ?? new THREE.Vector3()).copy(pos);
+    this.controls.minDistance = this.controls.target.distanceTo(pos) < r * 0.5 ? r * 1.015 + 0.1 : 0.3;
+  }
+
+  /** Picks the focusable object under a canvas point. */
+  private pickFocusAt(x: number, y: number): string | null {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(this.canvasNdc(x, y), this.camera);
+    let best: { id: string; d: number } | null = null;
+    const test = (id: string, obj: THREE.Object3D) => {
+      const hit = ray.intersectObject(obj, true)[0];
+      if (hit && (!best || hit.distance < best.d)) best = { id, d: hit.distance };
+    };
+    this.stars.forEach((s, id) => test(id, s.rig.group));
+    this.bodies.forEach((b, id) => test(id, b.rig.group));
+    this.entities.forEach((e, id) => test(id, e.visual.group));
+    this.blackHoles.forEach((b, id) => test(id, b.group));
+    return (best as { id: string } | null)?.id ?? null;
+  }
+
   public resolveWorldPosition = (id: string, out: THREE.Vector3): boolean => {
     const obj =
       this.stars.get(id)?.rig.group ||
@@ -1158,6 +1254,7 @@ export class WorldbuilderScene {
     this.syncEnvironmentField(collapsed);
     if (!collapsed) this.recordPlanetaryMemory(stepDt);
     this.cameraDirector.update(dt, this.camera, this.controls.target, this.resolveWorldPosition);
+    this.stepFollowAndFly(dt);
     this.controls.update();
     if (this.placementMarker.visible) {
       // Keep the placement ring a constant on-screen size at any zoom.
@@ -1360,6 +1457,8 @@ export class WorldbuilderScene {
   }
 
   public clearSystem(): void {
+    this.followId = null;
+    this.flyTo = null;
     this.transformControls.detach();
     this.infallTracks.clear();
     this.collapseElapsed = 0;

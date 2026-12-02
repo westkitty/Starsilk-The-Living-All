@@ -113,6 +113,8 @@ export class OrbitalScene {
     | { kind: 'spacecraft'; id: string }
     | null = null;
   private userOverrodeOrbit = false;
+  private lastFocusPos: THREE.Vector3 | null = null;
+  private readonly tmpFocus = new THREE.Vector3();
   private transitionAlpha = 1;
 
   private readonly desiredPos = new THREE.Vector3(8, 15, 46);
@@ -151,18 +153,22 @@ export class OrbitalScene {
     });
 
     const aspect = w / h;
-    this.camera = new THREE.PerspectiveCamera(44, aspect, 0.2, 2600);
+    this.camera = new THREE.PerspectiveCamera(44, aspect, 0.05, 3200);
     this.camera.position.set(0, 245, 460);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
-    this.controls.minDistance = 2.4;
-    this.controls.maxDistance = 900;
+    this.controls.minDistance = 0.6;
+    this.controls.maxDistance = 1400;
+    // Navigation: zoom toward whatever is under the cursor, and any drag hands control to the
+    // user in every camera mode (the director no longer pulls the camera back).
+    this.controls.zoomToCursor = true;
+    this.controls.zoomSpeed = 1.2;
+    this.controls.rotateSpeed = 0.9;
+    this.controls.screenSpacePanning = true;
     this.controls.addEventListener('start', () => {
-      if (this.cameraMode === 'overview' || this.cameraMode === 'equatorial' || this.cameraMode === 'system') {
-        this.userOverrodeOrbit = true;
-      }
+      this.userOverrodeOrbit = true;
     });
 
     // Post-processing: Restrained HDR Bloom + Filmic Observatory Grade + OutputPass
@@ -601,6 +607,7 @@ export class OrbitalScene {
 
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.addEventListener('dblclick', this.onDoubleClick);
     window.addEventListener('resize', this.onResize);
   }
 
@@ -770,6 +777,83 @@ export class OrbitalScene {
     this.userOverrodeOrbit = true;
     this.transitionAlpha = 1;
     this.controls.enabled = true;
+  }
+
+  /** Position and radius of whatever the camera is focused on (null in free system view). */
+  private resolveFocus(engine: OrbitalConstructionEngine): { pos: THREE.Vector3; radius: number } | null {
+    const t = this.trackedTarget;
+    if (t?.kind === 'drakken') {
+      const u = engine.campaign.units.find((x) => x.id === t.id);
+      if (!u) return null;
+      const h = this.systemScene.getDrakkenWorldPosition(t.id, this.tmpFocus);
+      return { pos: h ?? this.tmpFocus.set(u.position.x, u.position.y, u.position.z), radius: 1.2 };
+    }
+    if (t?.kind === 'spacecraft') {
+      const sc = engine.campaign.fleet.find((x) => x.id === t.id);
+      return sc ? { pos: this.tmpFocus.set(sc.position.x, sc.position.y, sc.position.z), radius: 0.8 } : null;
+    }
+    if (t?.kind === 'body') {
+      const b = engine.campaign.bodies[t.id];
+      return b ? { pos: this.tmpFocus.set(b.position.x, b.position.y, b.position.z), radius: b.radius } : null;
+    }
+    if (this.cameraMode === 'system') return null;
+    // Every Prime-centred mode follows Fallenstar Prime.
+    return { pos: this.tmpFocus.copy(this.tmpPrimePos), radius: PLANET_RADIUS };
+  }
+
+  /**
+   * Free orbit around a moving focus: once the user has taken control, the camera and pivot
+   * ride along with the focused body as it travels, so rotating and zooming stay anchored to
+   * it. The minimum distance follows the body's radius so you can skim the surface.
+   */
+  private followFocus(engine: OrbitalConstructionEngine): void {
+    const focus = this.resolveFocus(engine);
+    if (!focus) {
+      this.lastFocusPos = null;
+      this.controls.minDistance = 0.6;
+      return;
+    }
+    if (this.userOverrodeOrbit && this.lastFocusPos) {
+      const delta = focus.pos.clone().sub(this.lastFocusPos);
+      if (delta.lengthSq() < 400) {
+        this.camera.position.add(delta);
+        this.controls.target.add(delta);
+      }
+    }
+    this.lastFocusPos = (this.lastFocusPos ?? new THREE.Vector3()).copy(focus.pos);
+    const nearSurface = this.controls.target.distanceTo(focus.pos) < focus.radius * 0.5;
+    this.controls.minDistance = this.userOverrodeOrbit && nearSurface ? focus.radius * 1.015 + 0.15 : 0.6;
+  }
+
+  /** Double-click: fly to and focus a body / Drakken / craft; on empty space, release. */
+  private onDoubleClick = (e: MouseEvent): void => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const sysHits = this.raycaster.intersectObjects(this.systemScene.getRaycastTargets(), false);
+    if (sysHits.length > 0) {
+      const ud = sysHits[0].object.userData;
+      if (ud?.kind === 'drakken' && ud.strainId) this.focusOn({ kind: 'drakken', id: ud.strainId as DrakkenStrainId });
+      else if (ud?.kind === 'spacecraft' && ud.unitId) this.focusOn({ kind: 'spacecraft', id: ud.unitId as string });
+      else if (ud?.kind === 'body' && ud.bodyId) this.focusOn({ kind: 'body', id: ud.bodyId as SystemBodyId });
+      return;
+    }
+    if (this.raycaster.intersectObject(this.planetMesh, false).length > 0) {
+      this.trackedTarget = null;
+      this.setCameraMode('overview');
+      return;
+    }
+    // Empty space: stop following, stay exactly where we are.
+    this.trackedTarget = null;
+    this.cameraMode = 'system';
+    this.userOverrodeOrbit = true;
+    this.lastFocusPos = null;
+  };
+
+  /** Smoothly flies to a target, then hands orbit control back to the user around it. */
+  public focusOn(target: { kind: 'drakken'; id: DrakkenStrainId } | { kind: 'body'; id: SystemBodyId } | { kind: 'spacecraft'; id: string }): void {
+    this.setTrackedTarget(target);
   }
 
   public isFreeExplore(): boolean {
@@ -1051,6 +1135,8 @@ export class OrbitalScene {
       this.followedPacketId = followedPacket.id;
     }
 
+    this.followFocus(engine);
+
     if (!this.userOverrodeOrbit) {
       let trackedPosition: { x: number; y: number; z: number } | null = null;
       let trackedRadius = 3.5;
@@ -1208,6 +1294,7 @@ export class OrbitalScene {
   public dispose(): void {
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('dblclick', this.onDoubleClick);
     window.removeEventListener('resize', this.onResize);
     this.controls.dispose();
     this.ringBuilder.dispose();

@@ -526,6 +526,12 @@ export class SystemScene {
     this.effects.forEachActiveBeam((target, color) => rig.submitEmitter(target, color, 1.1, 2.2));
   }
 
+  /** World position of a Drakken's visual (after landing offsets), for camera focus. */
+  public getDrakkenWorldPosition(id: string, out: THREE.Vector3): THREE.Vector3 | null {
+    const h = this.drakkenHandles.get(id as DrakkenStrainId);
+    return h ? h.group.getWorldPosition(out) : null;
+  }
+
   public getRaycastTargets(): THREE.Object3D[] {
     return [...this.raycastTargets, ...this.spacecraft.getRaycastTargets()];
   }
