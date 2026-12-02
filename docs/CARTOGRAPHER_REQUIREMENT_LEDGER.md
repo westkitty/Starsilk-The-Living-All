@@ -3,7 +3,7 @@
 
 **Baseline Commit**: `f3d41328b007be2bba520d50cb830542ae907ebb` (`main`)
 **Render Profiles Reconciled**: 13 profiles in `src/livingAll/renderProfiles.ts` (reconciling obsolete 5-profile doc note).
-**Overall Readiness Verdict**: `IMPLEMENTED — PHYSICAL DEVICE VALIDATION PENDING`
+**Overall Readiness Verdict**: `IMPLEMENTED — ALL R/S/C/T/A/UI ITEMS PASS AUTOMATED + EMULATED QA — PHYSICAL DEVICE VALIDATION (M01–M18, A26–A27) PENDING`
 
 ---
 
@@ -47,15 +47,15 @@
 | R23 | Canon-linked knowledge graph | PASS | PASS | PASS | NOT RUN | `src/cartographer/historicalAtlas.ts` |
 | R24 | Branchable map workspaces | PASS | PASS | PASS | NOT RUN | `src/cartographer/branchManager.ts` |
 | R25 | Shared spatial platform | PASS | PASS | PASS | NOT RUN | `src/cartographer/interchangeContract.ts` |
-| R26 | Universal touch interaction engine | PARTIAL | PASS | PASS | NOT RUN | `src/cartographer/touchEngine.ts` |
+| R26 | Universal touch interaction engine | PASS | PASS (`canvasInputBinding.test.ts`) | PASS (384×854 + 1180×820 touch) | NOT RUN | `src/cartographer/touchEngine.ts`, `src/cartographer/canvasInputBinding.ts`, `src/worldbuilder/worldbuilderScene.ts` |
 | R27 | Adaptive floating command dock | PASS | PASS | PASS | NOT RUN | `src/cartographer/commandRegistry.ts`, `src/worldbuilder/editorOverlay.ts` |
 | R28 | Contextual action menus | PASS | PASS | PASS | NOT RUN | `src/worldbuilder/editorOverlay.ts` |
-| R29 | Finger-friendly precision editing | PARTIAL | PASS | PASS | NOT RUN | `src/worldbuilder/editorOverlay.ts`, `src/style.css` |
-| R30 | Responsive workspaces | PARTIAL | PASS | PASS (390×844 & 1280×800) | NOT RUN | `src/cartographer/workspacePanels.ts`, `src/style.css` |
-| R31 | Stylus-native cartography | PARTIAL | PASS | PARTIAL | NOT RUN | `src/cartographer/measurementAndStylus.ts`, `src/cartographer/touchEngine.ts` |
+| R29 | Finger-friendly precision editing | PASS | PASS (`canvasInputBinding.test.ts`) | PASS (tap-to-aim, nudge, 0 targets < 44px) | NOT RUN | `src/worldbuilder/editorOverlay.ts`, `src/worldbuilder/worldbuilderScene.ts`, `src/style.css` |
+| R30 | Responsive workspaces | PASS | PASS | PASS (384×854 & 1180×820; pen mode collapses Studio on phones) | NOT RUN | `src/cartographer/workspacePanels.ts`, `src/worldbuilder/editorOverlay.ts`, `src/style.css` |
+| R31 | Stylus-native cartography | PASS | PASS (`canvasInputBinding.test.ts`) | PASS (synthetic `pointerType: pen` strokes; real S Pen pending) | NOT RUN | `src/cartographer/canvasInputBinding.ts`, `src/cartographer/touchEngine.ts`, `src/worldbuilder/worldbuilderScene.ts` |
 | R32 | Spatial orientation & nav history | PASS | PASS | PASS | NOT RUN | `src/cartographer/navigationHistory.ts` |
-| R33 | Adaptive rendering governor | PARTIAL | PASS | PASS | NOT RUN | `src/cartographer/renderGovernor.ts` |
-| R34 | Offline expedition workspaces | PARTIAL | PASS | PARTIAL | NOT RUN | `src/worldbuilder/starSystemStore.ts`, `src/livingAll/indexedDbVault.ts` |
+| R33 | Adaptive rendering governor | PASS | PASS (`renderGovernorAdaptive.test.ts`) | PASS (live FPS, auto step-down observed) | NOT RUN | `src/cartographer/renderGovernor.ts`, `src/main.ts`, `src/scene/orbitalScene.ts`, `src/worldbuilder/worldbuilderScene.ts` |
+| R34 | Offline expedition workspaces | PASS | PASS (`offlineServiceWorker.test.ts`) | PASS (offline reload of `index.html` + `draxis.html` under Pages sub-path; full archive download) | NOT RUN | `scripts/sw/`, `src/livingAll/offlineSupport.ts`, `src/worldbuilder/starSystemStore.ts`, `src/livingAll/indexedDbVault.ts` |
 | R35 | Multi-viewport tablet workstation | PASS | PASS | PASS | NOT RUN | `src/cartographer/workspacePanels.ts`, `src/worldbuilder/editorOverlay.ts` |
 
 ---
@@ -122,7 +122,7 @@
 | IDs | Scope | Status | Evidence |
 |---|---|---|---|
 | UI-01–UI-05 | Threshold startup, no HUD over menu, Fallenstar Prime / noncanonical / Continue -> Pure Observation | PASS | `index.html`, `src/main.ts`, `tests/pureObservationConsolidation.test.ts`, Browser QA |
-| UI-06–UI-09 | Exactly one bottom-centered `Show HUD` button, no duplicate `Controls`/`Maps`/recovery buttons | PASS | `src/worldbuilder/editorOverlay.ts`, `src/style.css`, Browser QA |
+| UI-06–UI-09 | Exactly one `Show HUD` button (top-right by default, draggable), no duplicate `Controls`/`Maps`/recovery buttons | PASS | `src/worldbuilder/editorOverlay.ts`, `src/style.css`, Browser QA |
 | UI-10–UI-19 | Single minimalist HUD (`#wb-floating-bar`), simulation/map/camera/authoring controls preserved, `Hide HUD` restores Pure Observation | PASS | `src/worldbuilder/editorOverlay.ts`, Browser QA |
 | UI-20–UI-28 | Idempotent 50-cycle toggling, `H`/`B`/`Escape` unified, navigation/asset load preserves hidden state, `inert` + `aria-hidden` on hidden UI | PASS | `src/cartographer/interfaceController.ts`, `tests/pureObservationConsolidation.test.ts` |
 | UI-29–UI-39 | Zero first-frame flash (`index.html`), contextual tool prior-mode restoration, canonical sim & DRAXIS intact | PASS | `index.html`, `src/main.ts`, `tests/pureObservationConsolidation.test.ts`, Browser QA |
@@ -136,25 +136,46 @@
 
 ---
 
+## 2F. Touch Workstation Completion (R26, R29–R31, R33, R34)
+
+Audit finding that prompted this pass: the six PARTIAL items were not connected at runtime. `TouchInteractionEngine` was constructed but never received a pointer event, `AdaptiveRenderGovernor` never received a frame sample (its telemetry always showed the 60 FPS default), and there was no service worker.
+
+| Item | What changed | Evidence |
+|---|---|---|
+| R26 | `bindCanvasInput()` routes every Worldbuilder canvas pointer event through the engine in the capture phase, ahead of OrbitControls / TransformControls. It replaces the scene's separate 650ms long-press and tap code. A timer-driven `pollLongPress()` detects a stationary long-press. Ghost clicks and the browser context menu are suppressed. Gizmo drags lock the engine. Star Knife confirmation is gated on `canActivateStarKnife()`, which also no longer locks out after a cancelled gesture. | `tests/canvasInputBinding.test.ts` (8 sequences), emulated phone/tablet E2E |
+| R29 | Crosshair placement no longer uses a fixed `[10,0,10]`. It starts at the viewport centre projected onto the ecliptic; a tap retargets it, `±X/±Z` nudges by the snap step, and a constant-screen-size 3D ring marks the target. A global coarse-pointer rule enforces 44px minimum targets. | Emulated E2E: tap → `[-17,0,-97]`, nudge → `[-16,0,-97]`, marker placed; 0 controls under 44px in HUD / SURVEY / crosshair at 384×854 and 1180×820 |
+| R30 | On ≤768px screens, enabling the pen collapses Studio (which otherwise covers the map), and the floating bar gains a `Pen: ON` off-switch. The crosshair bar wraps and respects the safe area. | Emulated phone E2E with `elementFromPoint` dispatch |
+| R31 | Pen strokes in stylus mode are consumed (the camera never orbits), projected onto the ecliptic, stored as `polyline` annotations with per-point `pressures`, and rendered with pressure shading. Palm rejection ignores touch pointers mid-stroke while fingers still pan. Fieldbook restore now restores annotations and measurements. | `canvasInputBinding.test.ts`, emulated E2E (`Pen stroke saved (5 points)`) |
+| R33 | The main loop feeds real frame times. Presets drive pixel ratio and bloom on both renderers. Battery Saver is frame-limited to 30 FPS. Auto-adapt steps down after 3s with p95 above 1.6× budget, and steps up only to the user's ceiling, with exponential backoff. WebGL context loss and restore are handled. Draw-call telemetry covers the whole frame. | `tests/renderGovernorAdaptive.test.ts` (7), emulated telemetry `30 FPS · p95 50ms · 22 draw calls` after an automatic step-down |
+| R34 | A build-generated, versioned `dist/sw.js` precaches the app shell (15 files, 2.2MB) and caches the Drakken archive (130 files, 24.9MB) on use, or all at once from Threshold → Settings → Offline Expeditions. Navigations are network-first with a cache fallback. Old shell caches are pruned on activate. A web app manifest and icons make it installable. | `tests/offlineServiceWorker.test.ts`, Chromium: offline reload of both pages under `/Starsilk-The-Living-All/`, archive 130/130 |
+
+### Bugs Fixed During This Pass
+- **BUG-05 (HIGH, FIXED AND VERIFIED)**: **Confirm Place** disabled the crosshair but never closed the `crosshair` contextual tool, leaving the interface in `contextual_tool` mode with neither the floating bar nor `Show HUD` visible. Touch users had no way back without a keyboard. It now restores the prior mode, as **Cancel** already did.
+- **BUG-06 (MEDIUM, FIXED AND VERIFIED)**: Fieldbook restore claimed to restore annotations and measurements but only restored camera and lens.
+- **BUG-07 (LOW, FIXED)**: Render telemetry reported one draw call per frame because three.js resets `renderer.info` on every composer pass.
+
+---
+
 ## 3. Manual Physical-Device Checklist (`M01–M18` — `NOT RUN` on Physical Hardware)
 
 Target hardware: Samsung Galaxy Tab S9 Ultra (S Pen), Samsung Galaxy Tab S6, Samsung Galaxy S21+, Desktop browser.
+Record PASS/FAIL, device, browser version and notes for each item.
 
-- **M01**: Open app and create `"Field Test Map"` from top-left `+ New Map` without a keyboard.
-- **M02**: Navigate `The Living All -> Fallenstar Prime -> Body/Entity` and back via `← Back`.
-- **M03**: One-finger pan/orbit, two-finger pinch zoom, and single-finger release without camera jump.
-- **M04**: Select overlapping entities near Fallenstar Prime using candidate tolerance.
-- **M05**: Toggle `Crosshair` from dock, align target, tap `Confirm Place`, verify snap coordinates.
-- **M06**: Tap `Undo` and `Redo` in Studio and verify entity state + 3D viewport match.
-- **M07**: Enable `Stylus Annotate: ON` in `SURVEY`, draw/pin note with S Pen while finger pan remains separate.
-- **M08**: Tap `Pure View`, confirm unobstructed canvas, tap bottom-right `Controls` recovery pill.
-- **M09**: Rotate tablet between portrait and landscape during unsaved edit; verify work and selection persist.
-- **M10**: Tap `Save`, reload browser, open saved map from top-left dropdown.
-- **M11**: Enable airplane mode after saving; verify saved workspace and Fieldbook restore.
-- **M12**: Run 20-minute session under `Balanced` preset; record FPS and thermal behavior.
-- **M13**: Enter `Pure View` and recover via touch-only `Controls` handle.
+- **M01**: From The Threshold, tap **CREATE A MAP** → **Create & Open** to create `"Field Test Map"` without a keyboard.
+- **M02**: **Show HUD** → **Maps** → open Fallenstar Prime, then the field test map, and back via **Menu** → **CONTINUE**.
+- **M03**: One-finger orbit, two-finger pinch zoom, then lift one finger: the camera continues smoothly with no jump and no accidental selection.
+- **M04**: Tap overlapping entities near Fallenstar Prime; a tap on empty space clears selection.
+- **M05**: Studio → CONSTRUCT → **Crosshair Place**. Tap the map to aim, use `±X/±Z`, **Confirm Place**. Verify the marker appears at the shown coordinates and the floating bar returns.
+- **M06**: Tap `Undo` and `Redo` in Studio and verify entity state and the 3D viewport match.
+- **M07**: Studio → SURVEY → **Stylus Annotate: ON**. Draw with the S Pen while resting your palm on the screen: the stroke draws, the camera does not move, the palm is ignored, and finger pan still works. Verify varying pen pressure changes stroke brightness.
+- **M08**: **Hide HUD**, confirm the canvas is unobstructed, then recover with the single top-right **Show HUD** button. Drag **Show HUD** elsewhere and verify the position persists after reload.
+- **M09**: Rotate the tablet between portrait and landscape during an unsaved edit; verify work and selection persist.
+- **M10**: **Maps** → **Save**, reload the browser, reopen the saved map from **Maps**.
+- **M11**: With the network on, open Threshold → Settings → Offline Expeditions → **Download Drakken archive** (wait for 130/130). Enable airplane mode, close and reopen the app (and the installed PWA, if installed): the app, DRAXIS, the saved map and Fieldbook all load.
+- **M12**: Run a 20-minute session on **Balanced** with Auto-adapt on. Record FPS from Studio → PRODUCE, any automatic quality changes (toasts), and thermal behaviour.
+- **M13**: Phone (S21+): turn on **Stylus Annotate**. Verify Studio collapses, **Pen: ON** appears on the floating bar, and tapping it turns the pen off.
 - **M14**: In `INSPECT`, slide Historical Year and compare against another system.
-- **M15**: Tap `2nd View`, toggle `Overhead / Sector`, then close and reopen without memory growth.
-- **M16**: Save a Fieldbook entry in `SURVEY`, switch maps, then restore the Fieldbook entry.
+- **M15**: Tools → **2nd View**, toggle `Overhead / Sector`, then close and reopen without memory growth.
+- **M16**: Save a Fieldbook entry with a pen stroke in `SURVEY`, switch maps, restore the entry, and verify the stroke reappears.
 - **M17**: In `PRODUCE`, capture a shot and export Production JSON.
-- **M18**: Perform rapid taps, drags, and pinch gestures over the Star; verify Star Knife never fires without deliberate confirmation.
+- **M18**: Rapidly tap, drag and pinch over the star. The Star Knife must never extract. A long-press may open the prompt only, and **PULL STAR SILK** must be refused while a second finger is still pinching.

@@ -1,8 +1,9 @@
 # DRAXIS — Drakken Anatomical Archive & Environmental Simulation Laboratory
 
 ## Launching DRAXIS
-- **Live GitHub Pages**: Open `https://westkitty.github.io/Blood_Ring_Construction_Engine/draxis.html` (or click **Open DRAXIS Laboratory** inside the `Fleet & Lib` tab of the main simulator).
+- **Live GitHub Pages**: Open `https://westkitty.github.io/Starsilk-The-Living-All/draxis.html`, or choose **DRAXIS (65)** on The Threshold main menu.
 - **Local Development**: `npm run dev` and open `/draxis.html`.
+- **Offline (installed app)**: After one online visit DRAXIS opens without a network connection. Use Threshold → Settings → Offline Expeditions → **Download Drakken archive** to cache all 65 models and previews in advance.
 - **Portable Offline Version**: Run `npm run build` and serve `dist/` locally via `npx vite preview` or any static HTTP server (`python3 -m http.server -d dist`). All 65 `.glb` models, previews, and registry JSON files are self-contained under `dist/`.
 
 ## Core Capabilities

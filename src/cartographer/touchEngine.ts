@@ -32,14 +32,20 @@ export interface PickCandidate {
 
 export interface TouchTransitionResult {
   state: InteractionOwnerState;
+  /** State that owned the gesture before this transition (useful on pointer up). */
+  previousState?: InteractionOwnerState;
   tapCandidate?: { x: number; y: number; pointerType: PointerInputKind };
+  /** A short, still tap made while precision placement mode is active. */
+  placementTap?: { x: number; y: number; pointerType: PointerInputKind };
   longPressReady?: { x: number; y: number };
+  /** True when this pointer was ignored (palm rejection while a pen stroke is active). */
+  ignored?: boolean;
   ghostClickSuppressed: boolean;
   starKnifeAllowed: boolean;
 }
 
-const TAP_MAX_DIST_PX = 12;
-const LONG_PRESS_MS = 520;
+export const TAP_MAX_DIST_PX = 12;
+export const LONG_PRESS_MS = 520;
 
 /**
  * Authoritative input-ownership and gesture-arbitration state machine (R26, R28, R29).
@@ -53,6 +59,8 @@ export class TouchInteractionEngine {
   private transformLocked = false;
   private precisionMode = false;
   private stylusMode = false;
+  /** Touch pointers that landed while a pen stroke was active (palm rejection). */
+  private ignoredPointers = new Set<number>();
 
   public getState(): InteractionOwnerState {
     return this.state;
@@ -108,6 +116,12 @@ export class TouchInteractionEngine {
     const pointerType: PointerInputKind =
       rawType === 'pen' ? 'pen' : rawType === 'touch' ? 'touch' : 'mouse';
 
+    // Palm rejection: while the pen owns a stroke, resting fingers/palm never steal the gesture.
+    if (this.state === 'stylus_draw' && pointerType !== 'pen') {
+      this.ignoredPointers.add(pointerId);
+      return { state: this.state, ignored: true, ghostClickSuppressed: false, starKnifeAllowed: false };
+    }
+
     this.pointers.set(pointerId, {
       pointerId,
       pointerType,
@@ -153,7 +167,11 @@ export class TouchInteractionEngine {
     ptr.y = y;
     ptr.pressure = pressure;
 
-    if (this.state === 'candidate_tap') {
+    if (this.state === 'precision_place' && this.pointers.size === 1) {
+      if (Math.hypot(x - ptr.startX, y - ptr.startY) > TAP_MAX_DIST_PX) {
+        this.state = 'camera_drag';
+      }
+    } else if (this.state === 'candidate_tap') {
       const dist = Math.hypot(x - ptr.startX, y - ptr.startY);
       if (dist > TAP_MAX_DIST_PX) {
         this.state = 'camera_drag';
@@ -176,19 +194,32 @@ export class TouchInteractionEngine {
   }
 
   public onPointerUp(pointerId: number, nowMs: number): TouchTransitionResult {
+    if (this.ignoredPointers.delete(pointerId)) {
+      return { state: this.state, ignored: true, ghostClickSuppressed: true, starKnifeAllowed: false };
+    }
     const ptr = this.pointers.get(pointerId);
     this.pointers.delete(pointerId);
 
     const prevState = this.state;
     let tapCandidate: TouchTransitionResult['tapCandidate'];
+    let placementTap: TouchTransitionResult['placementTap'];
     let ghostClickSuppressed = false;
 
-    if (ptr && prevState === 'candidate_tap') {
+    if (ptr && prevState === 'precision_place') {
+      if (Math.hypot(ptr.x - ptr.startX, ptr.y - ptr.startY) <= TAP_MAX_DIST_PX) {
+        placementTap = { x: ptr.x, y: ptr.y, pointerType: ptr.pointerType };
+      }
+    } else if (ptr && prevState === 'candidate_tap') {
       const dist = Math.hypot(ptr.x - ptr.startX, ptr.y - ptr.startY);
       if (dist <= TAP_MAX_DIST_PX && nowMs - ptr.startTimeMs < LONG_PRESS_MS) {
         tapCandidate = { x: ptr.x, y: ptr.y, pointerType: ptr.pointerType };
       }
-    } else if (prevState === 'camera_drag' || prevState === 'multitouch' || prevState === 'context_menu') {
+    } else if (
+      prevState === 'camera_drag' ||
+      prevState === 'multitouch' ||
+      prevState === 'context_menu' ||
+      prevState === 'stylus_draw'
+    ) {
       ghostClickSuppressed = true;
       this.lastGestureEndMs = nowMs;
     }
@@ -202,13 +233,39 @@ export class TouchInteractionEngine {
 
     return {
       state: this.state,
+      previousState: prevState,
       tapCandidate,
+      placementTap,
       ghostClickSuppressed,
       starKnifeAllowed: false,
     };
   }
 
+  /**
+   * Evaluates a stationary long-press without requiring pointer movement.
+   * Call from a timer scheduled at pointer down (+LONG_PRESS_MS).
+   */
+  public pollLongPress(nowMs: number): TouchTransitionResult {
+    if (this.state === 'candidate_tap' && this.pointers.size === 1) {
+      const ptr = this.pointers.values().next().value as ActivePointer;
+      const dist = Math.hypot(ptr.x - ptr.startX, ptr.y - ptr.startY);
+      if (dist <= TAP_MAX_DIST_PX && nowMs - ptr.startTimeMs >= LONG_PRESS_MS) {
+        this.state = 'context_menu';
+        return {
+          state: this.state,
+          longPressReady: { x: ptr.x, y: ptr.y },
+          ghostClickSuppressed: true,
+          starKnifeAllowed: false,
+        };
+      }
+    }
+    return { state: this.state, ghostClickSuppressed: false, starKnifeAllowed: false };
+  }
+
   public onPointerCancel(pointerId: number, nowMs: number): TouchTransitionResult {
+    if (this.ignoredPointers.delete(pointerId)) {
+      return { state: this.state, ignored: true, ghostClickSuppressed: true, starKnifeAllowed: false };
+    }
     this.pointers.delete(pointerId);
     this.lastGestureEndMs = nowMs;
     if (this.pointers.size === 0) {
@@ -223,6 +280,7 @@ export class TouchInteractionEngine {
 
   public resetToIdle(): void {
     this.pointers.clear();
+    this.ignoredPointers.clear();
     this.transformLocked = false;
     this.state = this.precisionMode ? 'precision_place' : 'idle';
   }
@@ -237,6 +295,9 @@ export class TouchInteractionEngine {
    */
   public canActivateStarKnife(explicitButtonConfirmed: boolean): boolean {
     if (!explicitButtonConfirmed) return false;
+    if (this.transformLocked) return false;
+    // No finger/pen on the canvas: a completed or cancelled gesture cannot be in flight.
+    if (this.pointers.size === 0) return true;
     return this.state === 'idle' || this.state === 'candidate_tap' || this.state === 'context_menu';
   }
 

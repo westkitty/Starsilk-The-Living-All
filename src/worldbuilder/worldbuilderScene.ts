@@ -23,12 +23,16 @@ import { ScenarioDirector } from './scenarioDirector';
 import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
 import { createZipGateRig, traverseHookshotGate, type ZipGateRig } from '../livingAll/zipGateSystem';
 import { createBlackHoleRig, type BlackHoleRig } from '../livingAll/starKnifeSystem';
-import { applyRenderProfile, type LivingAllRenderProfileId } from '../livingAll/renderProfiles';
+import { applyRenderProfile, RENDER_PROFILES, type LivingAllRenderProfileId } from '../livingAll/renderProfiles';
 import { decodeBase64GlbToBlobUrl } from '../livingAll/assetPersistence';
 import type { LivingAllExtendedSystem, ZipGateConfig } from '../livingAll/locationTypes';
 import { LocationLoadCoordinator, type LocationLoadToken } from '../cartographer/locationTransaction';
 import { evaluateEllipticalOrbitPoint, sampleOrbitTrajectory } from '../cartographer/orbitalTruth';
 import type { AnimationLodTier, EntityAnimatorHandle } from '../cartographer/entityArticulation';
+import { TouchInteractionEngine } from '../cartographer/touchEngine';
+import { bindCanvasInput } from '../cartographer/canvasInputBinding';
+
+const isVec3 = (v: [number, number, number] | null): v is [number, number, number] => v !== null;
 
 interface BodyRuntime {
   cfg: CelestialBodyConfig;
@@ -98,11 +102,24 @@ export class WorldbuilderScene {
   private onEntitySpawned?: (entityId: string) => void;
   private onClearSelection?: () => void;
 
-  // Long-press detection state
-  private pressTimer: ReturnType<typeof setTimeout> | null = null;
-  private pressStartXY: [number, number] = [0, 0];
+  private onPlacementTap?: (pos: [number, number, number]) => void;
+  private onStylusStroke?: (points: [number, number, number][], pressures: number[]) => void;
+  private disposeInput: (() => void) | null = null;
+  private qualityPixelCap = 2;
+  private annotationGroup = new THREE.Group();
+  private strokePreview = new THREE.Line(
+    new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: 0x7bf4ff, transparent: true, opacity: 0.9 }),
+  );
+  private placementMarker = new THREE.Mesh(
+    new THREE.RingGeometry(0.9, 1.3, 32).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthTest: false }),
+  );
 
-  constructor(private readonly hostEl: HTMLElement) {
+  constructor(
+    private readonly hostEl: HTMLElement,
+    public readonly touchEngine: TouchInteractionEngine = new TouchInteractionEngine(),
+  ) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       logarithmicDepthBuffer: true,
@@ -132,6 +149,7 @@ export class WorldbuilderScene {
     this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
     this.transformControls.addEventListener('dragging-changed', (ev) => {
       this.controls.enabled = !ev.value;
+      this.touchEngine.setTransformDragging(Boolean(ev.value));
       if (!ev.value && this.selectedId) {
         const obj = this.transformControls.object;
         if (obj) {
@@ -180,68 +198,165 @@ export class WorldbuilderScene {
     this.scene.add(this.transformControls.getHelper());
     this.transformControls.getHelper().visible = false;
 
-    this.bindLongPress();
+    this.scene.add(this.annotationGroup);
+    this.strokePreview.visible = false;
+    this.scene.add(this.strokePreview);
+    this.placementMarker.visible = false;
+    this.scene.add(this.placementMarker);
+    this.bindCanvasGestures();
   }
 
-  private bindLongPress(): void {
+  /**
+   * All canvas gestures are arbitrated by the shared TouchInteractionEngine (R26):
+   * taps select/clear, stationary long-press opens contextual actions (the Star Knife
+   * *prompt* only — extraction still needs explicit confirmation), precision taps place
+   * the crosshair target, and pen strokes in stylus mode annotate without orbiting.
+   */
+  private bindCanvasGestures(): void {
     const dom = this.renderer.domElement;
-    const cancel = () => {
-      if (this.pressTimer) {
-        clearTimeout(this.pressTimer);
-        this.pressTimer = null;
-      }
-    };
-    dom.addEventListener('pointerdown', (e) => {
-      this.pressStartXY = [e.clientX, e.clientY];
-      cancel();
-      this.pressTimer = setTimeout(() => {
-        const rect = dom.getBoundingClientRect();
-        const ndc = new THREE.Vector2(
-          ((e.clientX - rect.left) / rect.width) * 2 - 1,
-          -((e.clientY - rect.top) / rect.height) * 2 + 1,
-        );
-        const ray = new THREE.Raycaster();
-        ray.setFromCamera(ndc, this.camera);
-        for (const [starId, s] of this.stars.entries()) {
-          const hits = ray.intersectObject(s.rig.group, true);
-          if (hits.length > 0) {
-            this.onStarLongPress?.(starId);
-            break;
+    this.disposeInput = bindCanvasInput(
+      this.touchEngine,
+      {
+        onTap: (x, y) => this.handleCanvasTap(x, y),
+        onLongPress: (x, y) => {
+          const starId = this.pickStarAt(x, y);
+          if (starId) this.onStarLongPress?.(starId);
+        },
+        onPlacementTap: (x, y) => {
+          const p = this.screenToEcliptic(x, y);
+          if (p) this.onPlacementTap?.(p);
+        },
+        onStylusProgress: (samples) => {
+          this.setStrokePreview(samples.map((s) => this.screenToEcliptic(s.x, s.y)).filter(isVec3));
+        },
+        onStylusStroke: (samples) => {
+          this.setStrokePreview([]);
+          const pts: [number, number, number][] = [];
+          const pressures: number[] = [];
+          for (const smp of samples) {
+            const w = this.screenToEcliptic(smp.x, smp.y);
+            if (w) {
+              pts.push(w);
+              pressures.push(Number(smp.pressure.toFixed(3)));
+            }
           }
-        }
-      }, 650);
-    });
-    dom.addEventListener('pointermove', (e) => {
-      if (Math.hypot(e.clientX - this.pressStartXY[0], e.clientY - this.pressStartXY[1]) > 8) cancel();
-    });
-    dom.addEventListener('pointerup', (e) => {
-      cancel();
-      if (this.transformControls.dragging) return;
-      const dist = Math.hypot(e.clientX - this.pressStartXY[0], e.clientY - this.pressStartXY[1]);
-      if (dist > 5) return;
+          if (pts.length >= 2) this.onStylusStroke?.(pts, pressures);
+        },
+      },
+      {
+        listenOn: this.hostEl,
+        accept: (e) => e.target === dom,
+        toLocal: (cx, cy) => {
+          const r = dom.getBoundingClientRect();
+          return { x: cx - r.left, y: cy - r.top };
+        },
+      },
+    );
+  }
 
-      const rect = dom.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(ndc, this.camera);
-      const targets: THREE.Object3D[] = [
-        ...Array.from(this.stars.values(), (s) => s.rig.group),
-        ...Array.from(this.bodies.values(), (b) => b.rig.group),
-        ...Array.from(this.entities.values(), (ent) => ent.visual.group),
-        ...Array.from(this.zipGates.values(), (g) => g.group),
-      ];
-      if (ray.intersectObjects(targets, true).length === 0) {
-        this.releaseFocus();
-        if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
-          document.activeElement.blur();
-        }
-        this.onClearSelection?.();
+  private canvasNdc(x: number, y: number): THREE.Vector2 {
+    const dom = this.renderer.domElement;
+    const w = dom.clientWidth || 1;
+    const h = dom.clientHeight || 1;
+    return new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1);
+  }
+
+  private pickStarAt(x: number, y: number): string | null {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(this.canvasNdc(x, y), this.camera);
+    for (const [starId, s] of this.stars.entries()) {
+      if (ray.intersectObject(s.rig.group, true).length > 0) return starId;
+    }
+    return null;
+  }
+
+  private handleCanvasTap(x: number, y: number): void {
+    if (this.transformControls.dragging) return;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(this.canvasNdc(x, y), this.camera);
+    const targets: THREE.Object3D[] = [
+      ...Array.from(this.stars.values(), (s) => s.rig.group),
+      ...Array.from(this.bodies.values(), (b) => b.rig.group),
+      ...Array.from(this.entities.values(), (ent) => ent.visual.group),
+      ...Array.from(this.zipGates.values(), (g) => g.group),
+    ];
+    if (ray.intersectObjects(targets, true).length === 0) {
+      this.releaseFocus();
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+        document.activeElement.blur();
       }
+      this.onClearSelection?.();
+    }
+  }
+
+  /** Projects a canvas-local point onto the system's ecliptic plane (y = 0). */
+  public screenToEcliptic(x: number, y: number): [number, number, number] | null {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(this.canvasNdc(x, y), this.camera);
+    const hit = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit)) return null;
+    return [Number(hit.x.toFixed(2)), 0, Number(hit.z.toFixed(2))];
+  }
+
+  /** Projects the centre of the viewport onto the ecliptic plane (crosshair default). */
+  public viewportCenterOnEcliptic(): [number, number, number] | null {
+    const dom = this.renderer.domElement;
+    return this.screenToEcliptic((dom.clientWidth || 1) / 2, (dom.clientHeight || 1) / 2);
+  }
+
+  public setPlacementMarker(pos: [number, number, number] | null): void {
+    if (!pos) {
+      this.placementMarker.visible = false;
+      return;
+    }
+    this.placementMarker.position.set(pos[0], pos[1], pos[2]);
+    this.placementMarker.visible = true;
+  }
+
+  private setStrokePreview(points: [number, number, number][]): void {
+    this.strokePreview.geometry.dispose();
+    this.strokePreview.geometry = new THREE.BufferGeometry().setFromPoints(
+      points.map((p) => new THREE.Vector3(p[0], p[1] + 0.05, p[2])),
+    );
+    this.strokePreview.visible = points.length >= 2;
+  }
+
+  /** Renders stylus polylines and point notes on the ecliptic plane. */
+  public setAnnotationOverlays(
+    annotations: { id: string; kind: string; points: [number, number, number][]; colorHex: string; pressures?: number[] }[],
+  ): void {
+    this.annotationGroup.children.slice().forEach((child) => {
+      this.annotationGroup.remove(child);
+      const obj = child as THREE.Line | THREE.Mesh;
+      obj.geometry?.dispose();
+      (obj.material as THREE.Material)?.dispose();
     });
-    dom.addEventListener('pointercancel', cancel);
+    for (const ann of annotations) {
+      const color = new THREE.Color(ann.colorHex || '#38bdf8');
+      if (ann.points.length >= 2) {
+        const geo = new THREE.BufferGeometry().setFromPoints(
+          ann.points.map((p) => new THREE.Vector3(p[0], p[1] + 0.05, p[2])),
+        );
+        // Pen pressure modulates per-vertex brightness (WebGL line width is fixed at 1px).
+        const cols = new Float32Array(ann.points.length * 3);
+        ann.points.forEach((_, i) => {
+          const pr = ann.pressures?.[i] ?? 0.6;
+          const k = 0.35 + Math.min(1, Math.max(0, pr)) * 0.9;
+          cols[i * 3] = color.r * k;
+          cols[i * 3 + 1] = color.g * k;
+          cols[i * 3 + 2] = color.b * k;
+        });
+        geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+        const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 }));
+        line.name = ann.id;
+        this.annotationGroup.add(line);
+      } else if (ann.points.length === 1) {
+        const pin = new THREE.Mesh(new THREE.OctahedronGeometry(0.6), new THREE.MeshBasicMaterial({ color }));
+        pin.position.set(ann.points[0][0], ann.points[0][1] + 0.6, ann.points[0][2]);
+        pin.name = ann.id;
+        this.annotationGroup.add(pin);
+      }
+    }
   }
 
   private createSpaceEnvironmentMap(): THREE.WebGLRenderTarget {
@@ -358,6 +473,14 @@ export class WorldbuilderScene {
     this.onStarLongPress = cb;
   }
 
+  public setOnPlacementTap(cb: (pos: [number, number, number]) => void): void {
+    this.onPlacementTap = cb;
+  }
+
+  public setOnStylusStroke(cb: (points: [number, number, number][], pressures: number[]) => void): void {
+    this.onStylusStroke = cb;
+  }
+
   public setOnEntitySpawned(cb: (entityId: string) => void): void {
     this.onEntitySpawned = cb;
   }
@@ -373,9 +496,29 @@ export class WorldbuilderScene {
     this.controls.enabled = true;
   }
 
+  /** R33: quality preset caps pixel ratio (on top of the render profile's cap) and bloom. */
+  public applyQuality(spec: { pixelRatioCap: number; bloomEnabled: boolean }): void {
+    this.qualityPixelCap = spec.pixelRatioCap;
+    this.bloomPass.enabled = spec.bloomEnabled;
+    this.applyPixelRatio();
+  }
+
+  private applyPixelRatio(): void {
+    const profileCap = RENDER_PROFILES.find((p) => p.id === this.renderProfile)?.pixelRatioCap ?? 2;
+    const ratio = Math.min(Math.max(1, window.devicePixelRatio || 1), profileCap, this.qualityPixelCap);
+    if (Math.abs(this.renderer.getPixelRatio() - ratio) > 1e-3) {
+      this.renderer.setPixelRatio(ratio);
+      this.composer.setPixelRatio(ratio);
+      this.resize();
+    }
+    const mat = this.starfield.material as THREE.ShaderMaterial;
+    if (mat.uniforms?.uPixelRatio) mat.uniforms.uPixelRatio.value = ratio;
+  }
+
   public setRenderProfile(profileId: LivingAllRenderProfileId): void {
     this.renderProfile = profileId;
     applyRenderProfile(profileId, this.renderer, this.scene, this.ambientLight);
+    this.applyPixelRatio();
     const autoLod: AnimationLodTier =
       profileId === 'low_resource'
         ? 'low_resource'
@@ -683,6 +826,9 @@ export class WorldbuilderScene {
   };
 
   public update(dt: number): void {
+    // Count draw calls for the whole frame (bloom/grade passes included), not just the last pass.
+    this.renderer.info.autoReset = false;
+    this.renderer.info.reset();
     const stepDt = this.isPlaying ? dt * this.simSpeed : 0;
     this.simTime += stepDt;
 
@@ -745,6 +891,10 @@ export class WorldbuilderScene {
 
     this.cameraDirector.update(dt, this.camera, this.controls.target, this.resolveWorldPosition);
     this.controls.update();
+    if (this.placementMarker.visible) {
+      // Keep the placement ring a constant on-screen size at any zoom.
+      this.placementMarker.scale.setScalar(Math.max(0.2, this.camera.position.distanceTo(this.placementMarker.position) * 0.025));
+    }
 
     if (collapsed && this.collapseElapsed < 2.0 && !prefersReducedMotion()) {
       const shake = (1 - this.collapseElapsed / 2.0) * 0.45;
@@ -967,6 +1117,13 @@ export class WorldbuilderScene {
   }
 
   public dispose(): void {
+    this.disposeInput?.();
+    this.disposeInput = null;
+    this.setAnnotationOverlays([]);
+    this.strokePreview.geometry.dispose();
+    (this.strokePreview.material as THREE.Material).dispose();
+    this.placementMarker.geometry.dispose();
+    (this.placementMarker.material as THREE.Material).dispose();
     this.clearSystem();
     this.envRenderTarget.dispose();
     this.nebulaDome.geometry.dispose();

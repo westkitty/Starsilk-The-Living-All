@@ -233,8 +233,16 @@ export function renderCartographerSectionHtml(
             .join('')}
         </select>
       </label>
+      <label style="display:flex;align-items:center;gap:6px;">
+        <input id="cg-qual-auto" type="checkbox" ${governor.isAutoAdapt() ? 'checked' : ''}/> Auto-adapt (never above ${governor.getCeiling()})
+      </label>
       <div style="font-size:10px;font-family:monospace;color:#7dd3fc;">
-        ${telemetry.estimatedFps} FPS · median ${telemetry.medianFrameMs}ms · p95 ${telemetry.p95FrameMs}ms
+        ${telemetry.sampleCount > 0 ? `${telemetry.estimatedFps} FPS · median ${telemetry.medianFrameMs}ms · p95 ${telemetry.p95FrameMs}ms` : 'Collecting frame samples…'}
+        <br/>${telemetry.drawCalls} draw calls · ${telemetry.geometries} geometries · ${telemetry.textures} textures${telemetry.contextLost ? ' · <span style="color:#f87171;">CONTEXT LOST</span>' : ''}
+        ${(() => {
+          const d = governor.getLastDecision();
+          return d ? `<br/>Last auto change: ${d.from} → ${d.to} (${d.reason})` : '';
+        })()}
       </div>
     </div>
     <div class="wb-sec">

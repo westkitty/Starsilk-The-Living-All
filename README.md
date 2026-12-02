@@ -1,0 +1,124 @@
+# Starsilk: The Living All
+
+A browser-native, touch-first spatial cartography workstation for the Starsilk universe
+(Three.js + TypeScript + Vite, no other runtime dependencies). It contains:
+
+- **Fallenstar Prime**: the protected canonical campaign. Fifteen Drakken strains invade the
+  system and build the Blood Ring (C.R.O.W.N.) around Fallenstar Prime.
+- **Worldbuilder / Cartographer Edition**: create, edit, fork and export your own star systems,
+  with spatial lenses, a Fieldbook, historical scrubbing, pen annotation, precision placement,
+  Zip Gates, the Star Knife and a Production Studio.
+- **DRAXIS** (`draxis.html`): an anatomical archive and simulation lab for all 65 Drakken models.
+- **The Threshold**: the main menu that every session starts from.
+
+Live site (GitHub Pages, deployed from `main`): https://westkitty.github.io/Starsilk-The-Living-All/
+(DRAXIS: `…/draxis.html`)
+
+## Run, test, build
+
+```bash
+npm ci
+```
+
+```bash
+npm run dev
+```
+
+```bash
+npm test
+```
+
+```bash
+npm run build
+```
+
+```bash
+npm run preview
+```
+
+`npm run build` type-checks, bundles both pages into `dist/`, then runs
+`scripts/sw/build_service_worker.mjs` to generate `dist/sw.js` (see Offline below).
+The service worker only exists in production builds; `npm run dev` never registers one.
+
+Deployment: every push to `main` runs `.github/workflows/deploy-pages.yml`
+(`npm ci` → `npm test` → `npm run build` → GitHub Pages).
+
+## Using it
+
+- **Pure observation is the default.** Every workspace opens with no chrome except a single
+  **Show HUD** button (top-right, draggable). `H`/`B` toggle the HUD, `Escape` dismisses tools,
+  `F` toggles fullscreen.
+- **The floating bar** (`#wb-floating-bar`) is the only ordinary HUD: Play/Pause, Maps, Overview,
+  Telemetry (canon only), Studio, Tools, Fullscreen, Menu and Hide HUD. It's draggable. When the pen
+  is on, it also shows a **Pen: ON** button that turns the pen off.
+- **Touch:** one finger orbits, pinch zooms, a still tap selects or clears, and a still long-press
+  (~0.5 s) on a star opens the Star Knife *prompt*. Extraction always needs the explicit **PULL STAR
+  SILK** confirmation and is refused while any gesture is still in progress.
+- **Pen (S Pen / Apple Pencil):** Studio → SURVEY → **Stylus Annotate: ON**. Pen strokes draw on the
+  ecliptic plane with pressure shading, fingers keep panning, and a resting palm is ignored mid-stroke.
+- **Precision placement:** Studio → CONSTRUCT → **Crosshair Place**. Tap the map to aim, nudge
+  ±X/±Z by the snap step, then **Confirm Place**.
+
+Full walkthrough: [`docs/CARTOGRAPHER_USER_GUIDE.md`](docs/CARTOGRAPHER_USER_GUIDE.md).
+
+## Offline expeditions
+
+After one online visit the app installs a service worker:
+
+- The **app shell** (HTML, JS/CSS bundles, registry, icons, about 2.2 MB) is precached, so
+  `index.html` and `draxis.html` open with no network.
+- **Drakken models and previews** (130 files, about 25 MB) are cached the first time they're viewed.
+  To get all of them in advance, open **Threshold → Settings → Offline Expeditions → Download Drakken
+  archive**.
+- Saved maps live in IndexedDB with a localStorage fallback, and the Fieldbook lives in localStorage.
+- A new deploy downloads in the background and applies the next time the app is opened.
+- The app is installable as a fullscreen PWA (`public/manifest.webmanifest`).
+
+## Rendering quality
+
+The Adaptive Render Governor (`src/cartographer/renderGovernor.ts`) samples real frame times every
+frame and applies the preset you choose (Threshold Settings, or Studio → PRODUCE):
+
+| Preset | Pixel-ratio cap | Bloom | Frame target |
+|---|---|---|---|
+| Battery Saver | 1.0 | off | 30 FPS (frame-limited) |
+| Balanced | 1.5 | on | 60 FPS |
+| High Fidelity | 2.0 | on | 60 FPS |
+
+With **Auto-adapt** on (the default), quality steps down when the 95th-percentile frame time stays
+above 1.6× budget for 3 seconds. It steps back up toward your chosen preset, never above it, after a
+stable period that doubles each time an upgrade fails. WebGL context loss is caught and reported.
+
+## Project layout
+
+| Path | What lives there |
+|---|---|
+| `src/sim/` | Pure deterministic simulation (no DOM, no Three.js) |
+| `src/scene/` | Canon Fallenstar Prime renderer, Drakken meshes and animators |
+| `src/worldbuilder/` | Reusable star-system schema, store, scene, editor overlay |
+| `src/cartographer/` | Cartographer Edition systems: touch engine, canvas input binding, governor, lenses, fieldbook, interface controller, Threshold |
+| `src/livingAll/` | Starsilk ribbon, Zip Gates, Star Knife, production director, IndexedDB vault, offline support |
+| `src/draxis/` | DRAXIS lab |
+| `public/models/drakken/` | 65 validated `.glb` Drakken models |
+| `scripts/` | DRAXIS registry/asset tooling and the service-worker generator |
+| `tests/` | Vitest suites (`npm test`) |
+
+## Canon and design rules
+
+Read these before changing content or UI:
+
+- [`docs/PROJECT_BIBLE.md`](docs/PROJECT_BIBLE.md): canonical laws, the 15-strain roster, architecture
+  separation and the **Permanent Interface Invariant** (no competing persistent HUDs).
+- [`docs/THE_LIVING_ALL_VISUAL_BIBLE.md`](docs/THE_LIVING_ALL_VISUAL_BIBLE.md): visual contracts for
+  Starsilk, Zip Gates, Blood Rings, Drakken and spacecraft.
+- [`docs/CARTOGRAPHER_REQUIREMENT_LEDGER.md`](docs/CARTOGRAPHER_REQUIREMENT_LEDGER.md): requirement
+  status, evidence and the physical-device checklist (M01–M18).
+- [`docs/EXTENSIBILITY_GUIDE.md`](docs/EXTENSIBILITY_GUIDE.md): how to add templates, planet types,
+  Drakken, craft and `starsilk-extension/1` packages.
+- [`docs/DRAXIS_GUIDE.md`](docs/DRAXIS_GUIDE.md): DRAXIS usage and asset validation.
+
+## Status
+
+Every requirement has been implemented and checked by automated tests plus emulated
+phone (384×854) and tablet (1180×820) runs in Chromium. **Validation on physical devices is still
+pending** (Galaxy Tab S9 Ultra with S Pen, Tab S6, S21+). See M01–M18 in the requirement ledger.
