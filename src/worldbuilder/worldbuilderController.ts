@@ -98,7 +98,7 @@ export class WorldbuilderController {
     this.isCanonActive = false;
     this.onSetCanonVisible(false);
     if (!this.wbScene) {
-      this.wbScene = new WorldbuilderScene(this.canvasHost);
+      this.wbScene = new WorldbuilderScene(this.canvasHost, this.editor.touchEngine);
       this.wbScene.setOnTransformCommitted((id, pos, rotDeg, scale) => {
         const targetSys = this.activeSystem;
         const ent = targetSys.entities.find((e) => e.id === id);
@@ -129,6 +129,8 @@ export class WorldbuilderController {
       this.wbScene.setOnStarLongPress((starId) => {
         this.editor.openStarKnifePrompt(starId);
       });
+      this.wbScene.setOnPlacementTap((pos) => this.editor.handlePlacementTap(pos));
+      this.wbScene.setOnStylusStroke((pts, pressures) => this.editor.handleStylusStroke(pts, pressures));
       this.wbScene.setOnEntitySpawned((entityId) => {
         this.editor.notifyEntitySpawned(entityId);
       });
@@ -136,6 +138,7 @@ export class WorldbuilderController {
         this.editor.clearSelection();
       });
     }
+    this.wbScene.applyQuality(this.editor.renderGovernor.getPreset());
     this.wbScene.mount();
     this.wbScene.setEditMode(this.editor.getIsEditOpen());
     await this.wbScene.loadSystem(sys);
@@ -176,6 +179,24 @@ export class WorldbuilderController {
     audioEnabled: boolean;
   }): void {
     this.editor.applyThresholdPreferences(prefs);
+  }
+
+  public get renderGovernor() {
+    return this.editor.renderGovernor;
+  }
+
+  /** The renderer currently presenting the non-canon workspace, if any. */
+  public getWorldbuilderRenderer() {
+    return this.wbScene?.renderer ?? null;
+  }
+
+  /** Applies a quality preset to the worldbuilder scene (canon scene is handled by main). */
+  public applyQuality(spec: { pixelRatioCap: number; bloomEnabled: boolean }): void {
+    this.wbScene?.applyQuality(spec);
+  }
+
+  public notify(message: string): void {
+    this.editor.showToast(message);
   }
 
   public update(dt: number): void {

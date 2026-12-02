@@ -2,6 +2,11 @@ import type { StarSystemStore } from '../worldbuilder/starSystemStore';
 import type { CartographerFieldbookStore } from './fieldbook';
 import { escapeHtml } from './sanitize';
 import {
+  downloadOfflineArchive,
+  getOfflineArchiveStatus,
+  type OfflineArchiveStatus,
+} from '../livingAll/offlineSupport';
+import {
   DiscoveryLedger,
   TOTAL_KNOWN_INTERCEPTS,
 } from './observatoryIntercepts';
@@ -263,6 +268,11 @@ export class ThresholdOverlay {
                     <label class="th-set-chk"><input id="th-set-reduced" type="checkbox" ${this.prefs.reducedMotion ? 'checked' : ''} /> Reduced Motion</label>
                     <label class="th-set-chk"><input id="th-set-left" type="checkbox" ${this.prefs.leftHanded ? 'checked' : ''} /> Left-Handed Dock</label>
                     <label class="th-set-chk"><input id="th-set-audio" type="checkbox" ${this.prefs.audioEnabled ? 'checked' : ''} /> Opt-In Audio</label>
+                    <div class="th-set-row th-offline-row">
+                      <span>Offline Expeditions</span>
+                      <span id="th-offline-status" class="th-offline-status" aria-live="polite">Checking offline cache…</span>
+                      <button id="th-offline-dl" class="th-mini-btn" type="button" disabled>Download Drakken archive</button>
+                    </div>
                   </div>
                 </section>`
               : ''
@@ -272,6 +282,33 @@ export class ThresholdOverlay {
     `;
 
     this.bindEvents(resume.session);
+  }
+
+  private bindOfflineControls(): void {
+    const statusEl = this.rootEl.querySelector<HTMLElement>('#th-offline-status');
+    const btn = this.rootEl.querySelector<HTMLButtonElement>('#th-offline-dl');
+    if (!statusEl || !btn) return;
+    const describe = (st: OfflineArchiveStatus): string => {
+      if (!st.supported) return 'Unavailable in this browser or dev build';
+      if (!st.active) return 'Installing offline support…';
+      return st.cached >= st.total
+        ? `App and all ${st.total} Drakken assets available offline`
+        : `App available offline · ${st.cached}/${st.total} Drakken assets cached (viewed assets cache automatically)`;
+    };
+    void getOfflineArchiveStatus().then((st) => {
+      statusEl.textContent = describe(st);
+      btn.disabled = !st.active || st.cached >= st.total;
+    });
+    btn.addEventListener('click', () => {
+      btn.disabled = true;
+      statusEl.textContent = 'Starting download…';
+      void downloadOfflineArchive((p) => {
+        statusEl.textContent = `Downloading ${p.done}/${p.total}${p.failed ? ` (${p.failed} failed)` : ''}…`;
+      }).then((st) => {
+        statusEl.textContent = describe(st);
+        btn.disabled = st.cached >= st.total;
+      });
+    });
   }
 
   private bindEvents(session: ThresholdSessionSnapshot | null): void {
@@ -370,6 +407,9 @@ export class ThresholdOverlay {
         this.render();
       });
     });
+
+    // Offline expedition archive (R34)
+    if (this.subpanel === 'settings') this.bindOfflineControls();
 
     // Settings controls
     const syncPrefs = () => {

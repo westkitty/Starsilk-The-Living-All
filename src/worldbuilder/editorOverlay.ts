@@ -104,6 +104,8 @@ export class WorldbuilderEditorOverlay {
   public readonly undoStack = new UndoRedoStack();
   public readonly commandRegistry = new CartographerCommandRegistry();
   public readonly touchEngine = new TouchInteractionEngine();
+  private pendingPlacement: [number, number, number] | null = null;
+  private placementFromTap = false;
   public readonly layerManager = new CartographicLayerManager();
   public readonly navHistory = new NavigationHistoryManager();
   public readonly fieldbook = new CartographerFieldbookStore();
@@ -431,7 +433,7 @@ export class WorldbuilderEditorOverlay {
     this.callbacks.onCloseAllUi();
   }
 
-  private showToast(message: string): void {
+  public showToast(message: string): void {
     this.toastEl.textContent = message;
     this.toastEl.style.display = 'block';
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
@@ -662,6 +664,11 @@ export class WorldbuilderEditorOverlay {
       this.interfaceController.closeModal();
     });
     this.starKnifeEl.querySelector('#sk-confirm')?.addEventListener('click', () => {
+      // R26/M18: refuse extraction while any canvas gesture (pinch, drag, gizmo) is still in flight.
+      if (!this.touchEngine.canActivateStarKnife(true)) {
+        this.showToast('Star Knife held: finish the current gesture first');
+        return;
+      }
       const wb = this.getWbScene();
       if (wb?.triggerStarKnifeCollapse()) {
         this.ledger.recordCollapse(
@@ -702,6 +709,7 @@ export class WorldbuilderEditorOverlay {
       <button id="fb-maps" class="fb-b" type="button">Maps</button>
       <button id="fb-overview" class="fb-b" type="button">Overview</button>
       ${isCanon ? '<button id="fb-telemetry" class="fb-b" type="button">Telemetry</button>' : ''}
+      ${this.cgState.stylusMode ? '<button id="fb-pen" class="fb-b" type="button" aria-pressed="true" style="border-color:#7bf4ff;color:#7bf4ff;">Pen: ON</button>' : ''}
       <button id="fb-edit" class="fb-b" type="button">Studio</button>
       <button id="fb-tools" class="fb-b" type="button">Tools</button>
       <button id="fb-fullscreen" class="fb-b" type="button">${this.isFullscreenActive() ? 'Exit Full' : 'Fullscreen'}</button>
@@ -736,6 +744,9 @@ export class WorldbuilderEditorOverlay {
     });
     this.floatingBarEl.querySelector('#fb-telemetry')?.addEventListener('click', () => {
       this.interfaceController.openTool('telemetry');
+    });
+    this.floatingBarEl.querySelector('#fb-pen')?.addEventListener('click', () => {
+      this.setStylusMode(false);
     });
     this.floatingBarEl.querySelector('#fb-edit')?.addEventListener('click', () => {
       this.interfaceController.openTool('studio');
@@ -1155,9 +1166,7 @@ export class WorldbuilderEditorOverlay {
     });
 
     el.querySelector('#cg-stylus-toggle')?.addEventListener('click', () => {
-      this.cgState.stylusMode = !this.cgState.stylusMode;
-      this.touchEngine.setStylusDrawingMode(this.cgState.stylusMode);
-      this.renderEditPanel();
+      this.setStylusMode(!this.cgState.stylusMode);
     });
 
     el.querySelector('#cg-add-note')?.addEventListener('click', () => {
@@ -1172,6 +1181,7 @@ export class WorldbuilderEditorOverlay {
         createdAt: new Date().toISOString(),
       });
       this.showToast('Added spatial survey annotation');
+      this.syncAnnotationOverlays();
       this.renderEditPanel();
     });
 
@@ -1211,6 +1221,13 @@ export class WorldbuilderEditorOverlay {
           wb.camera.position.set(...entry.cameraPosition);
           wb.controls.target.set(...entry.cameraTarget);
         }
+        this.cgState.annotations = entry.annotations.map((a) => ({
+          ...a,
+          points: a.points.map((p) => [...p] as [number, number, number]),
+          pressures: a.pressures ? [...a.pressures] : undefined,
+        }));
+        this.cgState.measurements = entry.measurements.map((m) => ({ ...m, points: m.points.map((p) => [...p] as [number, number, number]) }));
+        this.syncAnnotationOverlays();
         this.showToast(`Restored Fieldbook "${entry.title}"`);
       });
     });
@@ -1288,9 +1305,15 @@ export class WorldbuilderEditorOverlay {
 
     el.querySelector('#cg-qual-sel')?.addEventListener('change', (e) => {
       const q = (e.target as HTMLSelectElement).value as QualityPresetId;
-      this.renderGovernor.setPreset(q);
+      this.renderGovernor.setPreset(q, { userInitiated: true, nowMs: performance.now() });
       this.showToast(`Quality preset: ${q}`);
       this.renderEditPanel();
+    });
+
+    el.querySelector('#cg-qual-auto')?.addEventListener('change', (e) => {
+      const on = (e.target as HTMLInputElement).checked;
+      this.renderGovernor.setAutoAdapt(on);
+      this.showToast(`Auto-adapt ${on ? 'on' : 'off'}`);
     });
 
     el.querySelector('#cg-interchange-exp')?.addEventListener('click', () => {
@@ -1475,31 +1498,110 @@ export class WorldbuilderEditorOverlay {
   private setPrecisionCrosshair(enabled: boolean): void {
     this.cgState.precisionCrosshair = enabled;
     this.touchEngine.setPrecisionPlacementMode(enabled);
+    const wb = this.getWbScene();
     if (!enabled) {
+      this.pendingPlacement = null;
+      wb?.setPlacementMarker(null);
       this.setElementActive(this.crosshairEl, false, 'flex');
       this.crosshairEl.innerHTML = '';
       return;
     }
     this.interfaceController.openTool('crosshair');
-    const snapped = snapPositionToGrid([10, 0, 10], this.cgState.snapGridSize);
+    const start = wb?.viewportCenterOnEcliptic() ?? [10, 0, 10];
+    this.pendingPlacement = snapPositionToGrid(start, this.cgState.snapGridSize);
+    this.placementFromTap = false;
     this.setElementActive(this.crosshairEl, true, 'flex');
+    this.renderCrosshairBar();
+  }
+
+  /** Precision placement target chosen by tapping the canvas (R29). */
+  public handlePlacementTap(pos: [number, number, number]): void {
+    if (!this.cgState.precisionCrosshair) return;
+    this.pendingPlacement = snapPositionToGrid(pos, this.cgState.snapGridSize);
+    this.placementFromTap = true;
+    this.renderCrosshairBar();
+  }
+
+  /** Pen stroke drawn on the canvas while Stylus Annotate is on (R31). */
+  public handleStylusStroke(points: [number, number, number][], pressures: number[]): void {
+    if (!this.cgState.stylusMode || points.length < 2) return;
+    this.cgState.annotations.push({
+      id: `ann_${Date.now()}`,
+      title: `Pen Stroke #${this.cgState.annotations.length + 1}`,
+      kind: 'polyline',
+      inputSource: 'pen',
+      points,
+      pressures,
+      colorHex: '#7bf4ff',
+      note: `Drawn in ${this.activeSystem.name} (${points.length} samples)`,
+      createdAt: new Date().toISOString(),
+    });
+    this.syncAnnotationOverlays();
+    this.showToast(`Pen stroke saved (${points.length} points)`);
+    if (this.isEditOpen) this.renderEditPanel();
+  }
+
+  /**
+   * R30/R31: on phone-width screens the Studio covers the map, so enabling the pen
+   * collapses back to the floating bar (which shows a "Pen: ON" off-switch).
+   */
+  private setStylusMode(enabled: boolean): void {
+    this.cgState.stylusMode = enabled;
+    this.touchEngine.setStylusDrawingMode(enabled);
+    const narrow = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches;
+    if (enabled && narrow) {
+      this.interfaceController.closeTool('studio');
+      this.showToast('Pen on: draw on the map with your stylus; fingers still pan');
+    } else {
+      this.showToast(enabled ? 'Pen on: draw on the map with your stylus' : 'Pen off');
+    }
+    this.renderFloatingBar();
+    if (this.isEditOpen) this.renderEditPanel();
+  }
+
+  private syncAnnotationOverlays(): void {
+    this.getWbScene()?.setAnnotationOverlays(this.cgState.annotations);
+  }
+
+  private renderCrosshairBar(): void {
+    const p = this.pendingPlacement ?? [0, 0, 0];
+    const step = this.cgState.snapGridSize > 0 ? this.cgState.snapGridSize : 1;
+    this.getWbScene()?.setPlacementMarker(p);
     this.crosshairEl.innerHTML = `
-      <div class="cg-reticle">+</div>
+      ${this.placementFromTap ? '' : '<div class="cg-reticle">+</div>'}
       <div class="cg-crosshair-bar">
-        <span>Snap(${this.cgState.snapGridSize}): [${snapped.join(', ')}]</span>
+        <span>Tap the map to aim · Snap(${this.cgState.snapGridSize}): [${p.join(', ')}]</span>
+        <span class="cg-nudge" role="group" aria-label="Nudge placement">
+          <button class="wb-bar-btn" type="button" data-nudge="-x" aria-label="Nudge -X">−X</button>
+          <button class="wb-bar-btn" type="button" data-nudge="+x" aria-label="Nudge +X">+X</button>
+          <button class="wb-bar-btn" type="button" data-nudge="-z" aria-label="Nudge -Z">−Z</button>
+          <button class="wb-bar-btn" type="button" data-nudge="+z" aria-label="Nudge +Z">+Z</button>
+        </span>
         <button id="cg-ch-confirm" class="wb-bar-btn" type="button" ${this.activeSystem.isCanon ? 'disabled' : ''}>Confirm Place</button>
         <button id="cg-ch-cancel" class="wb-bar-btn" type="button">Cancel</button>
       </div>
     `;
+    this.crosshairEl.querySelectorAll<HTMLButtonElement>('[data-nudge]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.pendingPlacement) return;
+        const n = btn.dataset.nudge || '';
+        const idx = n.endsWith('x') ? 0 : 2;
+        const next: [number, number, number] = [...this.pendingPlacement];
+        next[idx] = Number((next[idx] + (n.startsWith('-') ? -step : step)).toFixed(2));
+        this.pendingPlacement = next;
+        this.renderCrosshairBar();
+      });
+    });
     this.crosshairEl.querySelector('#cg-ch-confirm')?.addEventListener('click', () => {
-      if (this.activeSystem.isCanon) return;
+      if (this.activeSystem.isCanon || !this.pendingPlacement) return;
+      const placed: [number, number, number] = [...this.pendingPlacement];
       this.activeSystem.entities.push({
         id: `ent_ch_${Date.now()}`,
         name: 'Survey Marker',
         kind: 'platform',
         assetId: 'starsilk_platform_anchor',
         coordFrame: 'world',
-        position: snapped,
+        position: placed,
         rotationDeg: [0, 0, 0],
         scale: 1,
         effectEnabled: false,
@@ -1509,8 +1611,10 @@ export class WorldbuilderEditorOverlay {
         locked: false,
       });
       this.callbacks.onSystemMutated(this.activeSystem);
-      this.showToast(`Placed marker at [${snapped.join(', ')}]`);
+      this.showToast(`Placed marker at [${placed.join(', ')}]`);
       this.setPrecisionCrosshair(false);
+      // Restore the prior HUD mode; leaving the tool open stranded touch users with no HUD.
+      this.interfaceController.closeTool('crosshair');
     });
     this.crosshairEl.querySelector('#cg-ch-cancel')?.addEventListener('click', () => {
       this.setPrecisionCrosshair(false);
@@ -1570,6 +1674,7 @@ export class WorldbuilderEditorOverlay {
         note: 'Added in Emergency 2D Cartographic Mode',
         createdAt: new Date().toISOString(),
       });
+      this.syncAnnotationOverlays();
       this.renderEmergency2DMap();
     });
     this.emergencyMapEl.querySelectorAll('.cg-emg-pick').forEach((el) => {

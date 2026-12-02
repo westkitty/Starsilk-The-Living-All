@@ -18,6 +18,8 @@ export interface StylusAnnotation {
   kind: 'point' | 'polyline' | 'polygon';
   inputSource: 'pen' | 'touch' | 'mouse';
   points: [number, number, number][];
+  /** Per-point pen pressure (0..1) for pen-drawn polylines. */
+  pressures?: number[];
   colorHex: string;
   note: string;
   createdAt: string;

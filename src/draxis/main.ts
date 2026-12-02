@@ -1,3 +1,4 @@
+import { registerOfflineSupport } from '../livingAll/offlineSupport';
 import './draxis.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -1191,3 +1192,6 @@ const root = document.getElementById('draxis-app');
 if (root) {
   new DraxisLabApp(root);
 }
+
+// Offline expeditions (R34): DRAXIS shares the app-wide service worker.
+void registerOfflineSupport();

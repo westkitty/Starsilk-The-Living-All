@@ -13,6 +13,7 @@ import {
   ObservatoryMilestoneTracker,
 } from './cartographer/observatoryIntercepts';
 import { ObservatoryOverlay } from './cartographer/observatoryOverlay';
+import { registerOfflineSupport } from './livingAll/offlineSupport';
 
 const appEl = document.getElementById('app');
 if (!appEl) {
@@ -311,11 +312,65 @@ worldbuilder.applyThresholdPreferences(threshold.getPreferences());
 
 window.addEventListener('resize', () => worldbuilder.resize());
 
+// ── Adaptive Render Governor (R33): real frame sampling, quality caps, context loss ──
+const governor = worldbuilder.renderGovernor;
+const applyQualityEverywhere = () => {
+  const spec = governor.getPreset();
+  scene.applyQuality(spec);
+  worldbuilder.applyQuality(spec);
+};
+governor.subscribe(applyQualityEverywhere);
+applyQualityEverywhere();
+
+const contextWatched = new WeakSet<HTMLCanvasElement>();
+const watchContextLoss = (canvas: HTMLCanvasElement | undefined | null) => {
+  if (!canvas || contextWatched.has(canvas)) return;
+  contextWatched.add(canvas);
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault(); // allow the browser to restore the context
+    governor.markContextLost(true);
+    worldbuilder.notify('Graphics context lost: waiting for the GPU to recover…');
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    governor.markContextLost(false);
+    applyQualityEverywhere();
+    worldbuilder.notify('Graphics context restored');
+  });
+};
+watchContextLoss(scene.getRenderer().domElement);
+
+// Offline expeditions (R34): installs the generated service worker in production builds.
+void registerOfflineSupport();
+window.addEventListener('starsilk:offline-update', () => {
+  worldbuilder.notify('A new version has been downloaded; it applies the next time Starsilk is opened');
+});
+
 let lastTime = performance.now();
 let hudAccum = 0;
 let backdropSignaled = false;
 
+let lastRenderedAt = -1;
+
 function animate(now: number): void {
+  // Battery Saver frame-limits to its target FPS; skipped callbacks do no work at all.
+  if (!governor.shouldRenderFrame(now)) {
+    requestAnimationFrame(animate);
+    return;
+  }
+  if (lastRenderedAt >= 0) governor.recordFrameMs(now - lastRenderedAt);
+  lastRenderedAt = now;
+  const wbRenderer = worldbuilder.isRunningCanon() ? null : worldbuilder.getWorldbuilderRenderer();
+  watchContextLoss(wbRenderer?.domElement);
+  governor.attachRenderer(wbRenderer ?? scene.getRenderer());
+  const decision = governor.evaluateAdaptation(now);
+  if (decision) {
+    worldbuilder.notify(
+      decision.direction === 'down'
+        ? `Quality lowered to ${decision.to} to keep motion smooth`
+        : `Quality restored to ${decision.to}`,
+    );
+  }
+
   const realDt = Math.min(0.1, (now - lastTime) / 1000);
   lastTime = now;
 

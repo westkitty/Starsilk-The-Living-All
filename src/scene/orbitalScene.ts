@@ -762,6 +762,9 @@ export class OrbitalScene {
   private readonly tmpSunDir = new THREE.Vector3();
 
   public update(engine: OrbitalConstructionEngine, realDeltaSeconds: number): void {
+    // Count draw calls for the whole frame (bloom/grade passes included), not just the last pass.
+    this.renderer.info.autoReset = false;
+    this.renderer.info.reset();
     // Position Fallenstar Prime & its orbital system along its orbit around The Unfallen Star (0,0,0)
     const primePos = engine.campaign.bodies.fallenstar_prime.position;
     this.tmpPrimePos.set(primePos.x, primePos.y, primePos.z);
@@ -982,6 +985,21 @@ export class OrbitalScene {
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
   };
+
+  /** R33: applies the governor's pixel-ratio cap and bloom policy to the canon renderer. */
+  public applyQuality(spec: { pixelRatioCap: number; bloomEnabled: boolean }): void {
+    const ratio = Math.min(Math.max(1, window.devicePixelRatio || 1), spec.pixelRatioCap);
+    if (Math.abs(this.renderer.getPixelRatio() - ratio) > 1e-3) {
+      this.renderer.setPixelRatio(ratio);
+      this.composer.setPixelRatio(ratio);
+      this.onResize();
+    }
+    this.bloomPass.enabled = spec.bloomEnabled;
+  }
+
+  public getRenderer(): THREE.WebGLRenderer {
+    return this.renderer;
+  }
 
   public dispose(): void {
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);

@@ -1723,3 +1723,65 @@ a:focus-visible {
   height: 100% !important;
   display: block;
 }
+
+/* ── R29/R30: finger-friendly targets on touch devices (WCAG 2.5.5 / Material 48dp) ── */
+@media (pointer: coarse) {
+  #starsilk-show-hud,
+  .fb-b,
+  .wb-b,
+  .wb-btn,
+  .wb-bar-btn,
+  .th-mini-btn,
+  #wb-overlay-root select,
+  #wb-overlay-root input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  #wb-overlay-root button {
+    min-height: 44px !important;
+    min-width: 44px;
+  }
+
+  #wb-overlay-root input[type='checkbox'],
+  #wb-overlay-root input[type='radio'],
+  #threshold-root input[type='checkbox'] {
+    width: 24px;
+    height: 24px;
+  }
+
+  #wb-overlay-root input[type='range'] {
+    min-height: 44px;
+  }
+
+  .hud-drag-grip {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+  }
+}
+
+/* Precision placement bar: wraps on phones, stays above the home indicator. */
+.cg-crosshair-bar {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 24px);
+  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+}
+
+.cg-nudge {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.th-offline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.th-offline-status {
+  flex: 1 1 200px;
+  font-size: 12px;
+  opacity: 0.85;
+}
