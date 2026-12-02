@@ -541,6 +541,7 @@ class DraxisLabApp {
       this.primaryAnimator.bind(wrapper, gltf.animations);
       this.primaryAnimator.setEmissiveChannels(this.primaryAnimatorChannels);
       this.primaryAnimator.setCanonicalScale(entry.visualContract?.canonicalScaleMeters);
+      this.primaryEffects.setField(this.envSystem.field);
       this.primaryEffects.configure(entry);
       this.diagnostics.applyMode(this.diagnosticMode, wrapper, entry);
       this.applyCameraPreset('three_quarter');
@@ -1177,6 +1178,7 @@ class DraxisLabApp {
         this.primaryContainer.rotation.y += dt * this.turntableSpeed;
       }
       this.primaryAnimator.update(dt);
+      this.envSystem.field.setTime(this.simClock);
       this.primaryEffects.update(dt, this.simClock, this.primaryAnimator.state.semantic, this.primaryModelRoot, this.primaryModelRoot.scale.x);
       if (this.mode === 'environment') {
         this.envSystem.update(dt, this.selectedEntry);

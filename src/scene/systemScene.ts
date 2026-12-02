@@ -521,6 +521,8 @@ export class SystemScene {
       }
       rig.submitEmitter(pos, color, 0.9, 3.2);
     }
+    // Beam impacts light the surface they strike.
+    this.effects.forEachActiveBeam((target, color) => rig.submitEmitter(target, color, 1.1, 2.2));
   }
 
   public getRaycastTargets(): THREE.Object3D[] {

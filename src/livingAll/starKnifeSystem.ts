@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createMulberry32 } from '../sim/prng';
 
 const BH_VERT = `
   varying vec3 vNormal;
@@ -101,6 +102,8 @@ export interface BlackHoleRig {
  * accretion disk, implosion shockwave, and 1,400 swirling destruction shards.
  */
 export function createBlackHoleRig(radius: number, position: [number, number, number]): BlackHoleRig {
+  // Deterministic debris (same collapse replays identically).
+  const rng = createMulberry32(Math.round(radius * 1000 + position[0] * 31 + position[2] * 17) >>> 0 || 1);
   const group = new THREE.Group();
   group.name = 'COLLAPSED_BLACK_HOLE';
   group.position.set(...position);
@@ -163,16 +166,16 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
   const slots: DebrisSlot[] = [];
 
   for (let i = 0; i < count; i++) {
-    const r = radius * (1.2 + Math.random() * 6.5);
-    const angle = Math.random() * Math.PI * 2;
-    const y = (Math.random() - 0.5) * radius * 1.8 * (r / (radius * 6));
-    const col = new THREE.Color().setHSL(Math.random() < 0.55 ? 0.55 : 0.03, 0.85, 0.55 + Math.random() * 0.3);
+    const r = radius * (1.2 + rng() * 6.5);
+    const angle = rng() * Math.PI * 2;
+    const y = (rng() - 0.5) * radius * 1.8 * (r / (radius * 6));
+    const col = new THREE.Color().setHSL(rng() < 0.55 ? 0.55 : 0.03, 0.85, 0.55 + rng() * 0.3);
     slots.push({
       r,
       angle,
       y,
-      speed: 1.6 + Math.random() * 2.2,
-      infall: 1.4 + Math.random() * 2.8,
+      speed: 1.6 + rng() * 2.2,
+      infall: 1.4 + rng() * 2.8,
       color: col,
     });
     colors[i * 3] = col.r;
@@ -209,11 +212,11 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
       for (let k = 0; k < 90; k++) {
         const idx = (burstCursor + k) % count;
         const s = slots[idx];
-        s.r = r * (0.85 + Math.random() * 0.35);
-        s.angle = baseAngle + (Math.random() - 0.5) * 0.45;
-        s.y = local.y + (Math.random() - 0.5) * 2.5;
-        s.speed = 2.6 + Math.random() * 2.5;
-        s.infall = 2.5 + Math.random() * 3.5;
+        s.r = r * (0.85 + rng() * 0.35);
+        s.angle = baseAngle + (rng() - 0.5) * 0.45;
+        s.y = local.y + (rng() - 0.5) * 2.5;
+        s.speed = 2.6 + rng() * 2.5;
+        s.infall = 2.5 + rng() * 3.5;
         colors[idx * 3] = c.r;
         colors[idx * 3 + 1] = c.g;
         colors[idx * 3 + 2] = c.b;
@@ -245,8 +248,8 @@ export function createBlackHoleRig(radius: number, position: [number, number, nu
         s.y *= 1 - 0.85 * step;
 
         if (s.r <= radius * 0.88) {
-          s.r = radius * (3.8 + Math.random() * 4.5);
-          s.y = (Math.random() - 0.5) * radius * 1.4;
+          s.r = radius * (3.8 + rng() * 4.5);
+          s.y = (rng() - 0.5) * radius * 1.4;
         }
         positions[i * 3] = Math.cos(s.angle) * s.r;
         positions[i * 3 + 1] = s.y;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EnvironmentField, type FieldSource } from '../visual/environmentField';
 import type { DraxisEnvironmentId, DraxisModelEntry } from './draxisRegistry';
 
 export interface DraxisEnvironmentSpec {
@@ -78,7 +79,42 @@ export class DraxisEnvironmentSystem {
     this.buildEnvironment('neutral_chamber');
   }
 
+  /** Environment Lab air: each environment moves particles its own way (Flux Field). */
+  public readonly field = new EnvironmentField(5, 0.12, 0.25);
+
+  private configureField(envId: DraxisEnvironmentId): void {
+    const wind = (x: number, y: number, z: number, strength: number): FieldSource => ({
+      kind: 'wind',
+      position: new THREE.Vector3(),
+      strength,
+      radius: 1,
+      axis: new THREE.Vector3(x, y, z),
+    });
+    const table: Partial<Record<DraxisEnvironmentId, { turb: number; sources: FieldSource[] }>> = {
+      volcanic_terrain: { turb: 0.35, sources: [wind(0.15, 1, 0, 0.9)] },
+      atmospheric_column: { turb: 0.3, sources: [wind(1, 0.05, 0.3, 0.8)] },
+      cryogenic_terrain: { turb: 0.15, sources: [wind(-1, -0.1, 0.2, 0.5)] },
+      oceanic_surface: { turb: 0.25, sources: [wind(0.6, 0, 0.8, 0.6)] },
+      planetary_surface: { turb: 0.2, sources: [wind(0.8, 0.1, -0.4, 0.4)] },
+      inhabited_world: { turb: 0.2, sources: [wind(0.7, 0.05, 0.5, 0.35)] },
+      rocky_terrain: { turb: 0.12, sources: [wind(1, 0, 0, 0.25)] },
+      geological_cross_section: { turb: 0.08, sources: [] },
+      gas_giant: {
+        turb: 0.3,
+        sources: [{ kind: 'vortex', position: new THREE.Vector3(), strength: 1.2, radius: 6, axis: new THREE.Vector3(0, 1, 0) }],
+      },
+      blood_ring_orbit: {
+        turb: 0.06,
+        sources: [{ kind: 'well', position: new THREE.Vector3(0, -3, 0), strength: 0.4, radius: 8 }],
+      },
+    };
+    const cfg = table[envId] ?? { turb: 0.05, sources: [] }; // orbital vacuum / neutral chamber: near-calm
+    this.field.setTurbulence(cfg.turb);
+    this.field.setSources(cfg.sources);
+  }
+
   public buildEnvironment(envId: DraxisEnvironmentId): void {
+    this.configureField(envId);
     this.clearMeshes();
     this.state.envId = envId;
     this.group.scale.setScalar(this.state.envScale);

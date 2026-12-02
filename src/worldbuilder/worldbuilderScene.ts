@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createMulberry32, hash1D } from '../sim/prng';
 import { createFiniteGuardPass } from '../visual/finiteGuard';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -384,16 +385,17 @@ export class WorldbuilderScene {
       new THREE.Color(0xfde68a),
       new THREE.Color(0xfdba74),
     ];
+    const rng = createMulberry32(20260410);
     for (let i = 0; i < count; i++) {
-      const r = 1400 + Math.random() * 2600;
-      const theta = Math.random() * Math.PI * 2;
-      const bandBias = i < count * 0.38 ? (Math.random() - 0.5) * 0.45 : Math.acos(2 * Math.random() - 1) - Math.PI / 2;
+      const r = 1400 + rng() * 2600;
+      const theta = rng() * Math.PI * 2;
+      const bandBias = i < count * 0.38 ? (rng() - 0.5) * 0.45 : Math.acos(2 * rng() - 1) - Math.PI / 2;
       const phi = Math.PI / 2 + bandBias;
       pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       pos[i * 3 + 1] = r * Math.cos(phi);
       pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
 
-      const mag = Math.pow(Math.random(), 1.9);
+      const mag = Math.pow(rng(), 1.9);
       const lum = 0.62 + mag * 0.88;
       sizes[i] = 1.6 + mag * 3.4;
       const c = palette[i % palette.length];
@@ -729,7 +731,10 @@ export class WorldbuilderScene {
     visual.group.visible = e.visible;
     visual.animator?.setAnimationLod(this.animationLod);
     this.lightRig.injectIntoTree(visual.group);
-    const effect = new WorldbuilderCausalEffect(e.effectColor || '#38bdf8');
+    const effectKind = e.kind === 'drakken' ? getDraxisEntry(e.assetId)?.effectProfile?.kind ?? 'genesis_pulse' : 'harmonic_resonance';
+    let effectSeed = 7;
+    for (const ch of e.id) effectSeed = (effectSeed * 31 + ch.charCodeAt(0)) >>> 0;
+    const effect = new WorldbuilderCausalEffect(e.effectColor || '#38bdf8', 96, effectKind, this.field, effectSeed);
     this.scene.add(visual.group, effect.worldGroup);
     this.entities.set(e.id, { cfg: e, visual, effect });
     this.onEntitySpawned?.(e.id);
@@ -790,7 +795,7 @@ export class WorldbuilderScene {
         r,
         angle,
         y: p.y,
-        angularVel: 0.75 + Math.random() * 0.45,
+        angularVel: 0.75 + hash1D(this.infallTracks.size + 1, 77) * 0.45,
         radialVel: Math.max(3.5, r / 9.5),
         consumed: false,
         colorHex,
