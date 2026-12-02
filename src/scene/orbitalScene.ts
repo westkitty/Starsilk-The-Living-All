@@ -746,6 +746,22 @@ export class OrbitalScene {
     await this.systemScene.swapDrakkenAsset(strainId, assetId);
   }
 
+  /** Visible renderable objects grouped by top-level scene child (perf triage). */
+  public getDrawBreakdown(maxDepth = 2): Record<string, number> {
+    const out: Record<string, number> = {};
+    const visit = (o: THREE.Object3D, bucket: string, depth: number): void => {
+      if (!o.visible) return;
+      const label = depth <= maxDepth ? `${bucket}/${o.name || o.type}` : bucket;
+      if ((o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints || (o as THREE.Line).isLine || (o as THREE.Sprite).isSprite) {
+        const key = (o.userData?.kind as string | undefined) ?? label;
+        out[key] = (out[key] ?? 0) + 1;
+      }
+      for (const c of o.children) visit(c, label, depth + 1);
+    };
+    for (const top of this.scene.children) visit(top, 'scene', 1);
+    return out;
+  }
+
   public getRenderMetrics(): {
     drawCalls: number;
     triangles: number;

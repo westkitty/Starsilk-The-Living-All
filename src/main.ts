@@ -414,6 +414,7 @@ requestAnimationFrame(animate);
 // Lightweight development inspection hook (does not affect cinematic presentation)
 (window as unknown as Record<string, unknown>).__BLOOD_RING_DEBUG__ = {
   getMetrics: () => scene.getRenderMetrics(),
+  getDrawBreakdown: (depth?: number) => scene.getDrawBreakdown(depth),
   swapDrakkenAsset: (strainId: Parameters<typeof scene.swapDrakkenAsset>[0], assetId: string) =>
     scene.swapDrakkenAsset(strainId, assetId),
   setCameraMode: (mode: CameraMode) => {

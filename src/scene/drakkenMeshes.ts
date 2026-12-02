@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering } from '../visual/renderBudget';
+
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DrakkenStrainId, DrakkenUnitState } from '../sim/forceComposition';
 import {
@@ -740,7 +742,8 @@ function attachRegistryRuntime(
 
         model.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
-            obj.castShadow = true;
+            // Frame Budget Contract: creatures receive but do not cast shadow-map shadows.
+            obj.castShadow = false;
             obj.receiveShadow = true;
             obj.userData = { kind: 'drakken', strainId, assetId: entry.assetId };
             const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -754,6 +757,8 @@ function attachRegistryRuntime(
 
         const wrapper = new THREE.Group();
         wrapper.add(model);
+        optimizeModelForRendering(wrapper, gltf.animations);
+        attachScreenSizeLod(wrapper, model, { impostorColor: dominantEmissive(model) });
 
         if (currentGlbWrapper) {
           handle.group.remove(currentGlbWrapper);

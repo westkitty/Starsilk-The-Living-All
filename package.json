@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/sw/build_service_worker.mjs",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "validate:budgets": "node scripts/validate_asset_budgets.mjs",
+    "perf:canon": "node scripts/perf/canonScenario.cjs"
   },
   "dependencies": {
     "three": "^0.174.0"

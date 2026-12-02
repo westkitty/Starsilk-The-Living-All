@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering } from '../visual/renderBudget';
 import { getDraxisEntry, type DraxisSemanticAnimation } from '../draxis/draxisRegistry';
 import { DraxisAnimator } from '../draxis/draxisAnimator';
 import {
@@ -159,6 +160,7 @@ export async function loadWorldbuilderEntity(
         const norm = 3.2 / maxDim;
         gltf.scene.scale.setScalar(norm);
         group.add(gltf.scene);
+        optimizeModelForRendering(gltf.scene, gltf.animations);
 
         // External non-Drakken GLBs receive neutral_external so they only play embedded clips
         const profile =
@@ -167,6 +169,7 @@ export async function loadWorldbuilderEntity(
             : 'neutral_external';
         const drxAnimator = new DraxisAnimator(profile);
         drxAnimator.bind(gltf.scene, gltf.animations);
+        attachScreenSizeLod(group, gltf.scene, { impostorColor: dominantEmissive(gltf.scene) });
         if (cfg.animationState) {
           drxAnimator.selectSemantic(cfg.animationState as DraxisSemanticAnimation);
         }

@@ -3,6 +3,7 @@ import './draxis.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { optimizeModelForRendering } from '../visual/renderBudget';
 import {
   DRAXIS_ARCHETYPES,
   DRAXIS_CATALOG_CONFLICT,
@@ -524,6 +525,7 @@ class DraxisLabApp {
 
       const wrapper = new THREE.Group();
       wrapper.add(this.primaryModelRoot);
+      optimizeModelForRendering(wrapper, gltf.animations);
       this.primaryModelRoot = wrapper;
       this.primaryContainer.add(wrapper);
 
@@ -550,6 +552,7 @@ class DraxisLabApp {
       gltf.scene.position.sub(center);
       const wrap = new THREE.Group();
       wrap.add(gltf.scene);
+      optimizeModelForRendering(wrap, gltf.animations);
       this.compareModelRoot = wrap;
       const s = computeEffectiveCreatureScale(maxExtent, entry.defaultInspectionSize, entry.visualContract.canonicalScaleMeters, this.scaleState);
       wrap.scale.setScalar(s);
@@ -1055,6 +1058,7 @@ class DraxisLabApp {
     gltf.scene.position.sub(center);
     const wrap = new THREE.Group();
     wrap.add(gltf.scene);
+    optimizeModelForRendering(wrap, gltf.animations);
     wrap.position.set(...position);
     wrap.rotation.y = rotationY;
     const effScale = computeEffectiveCreatureScale(maxExtent, entry.defaultInspectionSize, entry.visualContract.canonicalScaleMeters, {

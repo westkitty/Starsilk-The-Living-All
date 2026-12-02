@@ -34,6 +34,9 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Asset budget gate
+        run: npm run validate:budgets
+
       - name: Build production bundle
         run: npm run build
 

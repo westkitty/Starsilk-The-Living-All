@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { collectArticulationNodes } from '../visual/renderBudget';
 import type { DraxisAnimationProfile, DraxisSemanticAnimation } from './draxisRegistry';
 import {
   ALL_SEMANTIC_STATES,
@@ -83,17 +84,13 @@ export class DraxisAnimator implements EntityAnimatorHandle {
     this.state.time = 0;
 
     // Discover non-root articulated child sub-nodes deterministically
-    const candidates: THREE.Object3D[] = [];
+    const candidates = collectArticulationNodes(root);
     root.traverse((obj) => {
       if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
         this.hasSkinnedMesh = true;
       }
-      if (obj === root) return;
-      if ((obj as THREE.Mesh).isMesh || obj.children.length > 0) {
-        candidates.push(obj);
-      }
     });
-    const maxNodes = Math.min(24, candidates.length);
+    const maxNodes = candidates.length;
     for (let i = 0; i < maxNodes; i++) {
       const node = candidates[i];
       const side: -1 | 0 | 1 =
