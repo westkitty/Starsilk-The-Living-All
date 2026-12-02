@@ -1,5 +1,15 @@
 import * as THREE from 'three';
 import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering } from '../visual/renderBudget';
+import type { EmissiveChannel } from '../visual/materialStandard';
+
+/**
+ * Shared Light and Matter hook: the owning scene applies the material standard and its
+ * light rig to every loaded canon Drakken, returning the functional emissive channels.
+ */
+let drakkenMaterialHook: ((root: THREE.Object3D, strainId: string) => EmissiveChannel[]) | null = null;
+export function setDrakkenMaterialHook(hook: ((root: THREE.Object3D, strainId: string) => EmissiveChannel[]) | null): void {
+  drakkenMaterialHook = hook;
+}
 
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DrakkenStrainId, DrakkenUnitState } from '../sim/forceComposition';
@@ -758,6 +768,7 @@ function attachRegistryRuntime(
         const wrapper = new THREE.Group();
         wrapper.add(model);
         optimizeModelForRendering(wrapper, gltf.animations);
+        const emissiveChannels = drakkenMaterialHook ? drakkenMaterialHook(wrapper, strainId) : [];
         attachScreenSizeLod(wrapper, model, { impostorColor: dominantEmissive(model) });
 
         if (currentGlbWrapper) {
@@ -767,6 +778,7 @@ function attachRegistryRuntime(
         animator.dispose();
         animator = new DrakkenAnimator(entry.animationProfile);
         animator.bindModel(wrapper, gltf.animations);
+        animator.setEmissiveChannels(emissiveChannels);
 
         currentGlbWrapper = wrapper;
         placeholderGroup.visible = false;

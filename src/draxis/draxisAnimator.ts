@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { collectArticulationNodes } from '../visual/renderBudget';
+import { updateEmissiveActivity, type EmissiveChannel } from '../visual/materialStandard';
 import type { DraxisAnimationProfile, DraxisSemanticAnimation } from './draxisRegistry';
 import {
   ALL_SEMANTIC_STATES,
@@ -48,6 +49,11 @@ export class DraxisAnimator implements EntityAnimatorHandle {
   private baseScale = new THREE.Vector3(1, 1, 1);
   private childNodes: ArticulatedChildNode[] = [];
   private hasSkinnedMesh = false;
+  private emissiveChannels: EmissiveChannel[] = [];
+
+  public setEmissiveChannels(channels: EmissiveChannel[]): void {
+    this.emissiveChannels = channels;
+  }
   private lodTier: AnimationLodTier = 'high_fidelity';
 
   public state: DraxisPlaybackState = {
@@ -356,6 +362,7 @@ export class DraxisAnimator implements EntityAnimatorHandle {
         ? 0.9
         : 0.65;
 
+    updateEmissiveActivity(this.emissiveChannels, amp, t);
     const turnBias = sem === 'turn' ? Math.sin(t * 1.4) * 0.65 : sem === 'disengage' ? -0.25 : 0;
     const anticipatePitch = sem === 'prepare' ? -0.07 : sem === 'action' ? 0.05 : 0;
     const articulateChildren = !this.mixer && this.lodTier !== 'low_resource';

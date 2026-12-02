@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { attachScreenSizeLod, dominantEmissive, optimizeModelForRendering } from '../visual/renderBudget';
+import { applyMaterialStandard, materialFamilyFor, type EmissiveChannel } from '../visual/materialStandard';
 import { getDraxisEntry, type DraxisSemanticAnimation } from '../draxis/draxisRegistry';
 import { DraxisAnimator } from '../draxis/draxisAnimator';
 import {
@@ -13,6 +14,8 @@ import type { SceneEntityConfig } from './types';
 export interface LoadedEntityVisual {
   group: THREE.Group;
   animator: EntityAnimatorHandle | null;
+  /** Functional emitters (material standard) whose glow follows activity. */
+  emissiveChannels: EmissiveChannel[];
   dispose(): void;
 }
 
@@ -146,6 +149,7 @@ export async function loadWorldbuilderEntity(
   group.name = `ENTITY_${cfg.id}`;
 
   let animator: EntityAnimatorHandle | null = null;
+  let emissiveChannels: EmissiveChannel[] = [];
 
   if (cfg.kind === 'drakken' || externalGlbUrl) {
     const entry = getDraxisEntry(cfg.assetId);
@@ -161,6 +165,10 @@ export async function loadWorldbuilderEntity(
         gltf.scene.scale.setScalar(norm);
         group.add(gltf.scene);
         optimizeModelForRendering(gltf.scene, gltf.animations);
+        emissiveChannels = applyMaterialStandard(
+          gltf.scene,
+          cfg.kind === 'drakken' ? materialFamilyFor(entry?.family, entry?.visualContract?.materials) : 'machine',
+        );
 
         // External non-Drakken GLBs receive neutral_external so they only play embedded clips
         const profile =
@@ -185,6 +193,7 @@ export async function loadWorldbuilderEntity(
   } else {
     const { group: craft, isShardling } = buildModularCraft(cfg.assetId);
     group.add(craft);
+    emissiveChannels = applyMaterialStandard(craft, isShardling ? 'crystal' : 'machine');
     animator = isShardling
       ? new ShardlingAnimator(craft)
       : new SpacecraftMechanicalAnimator(craft);
@@ -196,6 +205,7 @@ export async function loadWorldbuilderEntity(
   return {
     group,
     animator,
+    emissiveChannels,
     dispose() {
       animator?.dispose();
       group.traverse((obj) => {

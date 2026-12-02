@@ -7,6 +7,10 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { createCinematicGradePass } from './cinematicGradePass';
 import { PLANET_RADIUS, RING_RADIUS, SEGMENT_COUNT } from '../sim/types';
+import { StellarLightRig } from '../visual/lightRig';
+import { applyMaterialStandard, materialFamilyFor } from '../visual/materialStandard';
+import { setDrakkenMaterialHook } from './drakkenMeshes';
+import { getDraxisEntry } from '../draxis/draxisRegistry';
 import { OrbitalConstructionEngine } from '../sim/engine';
 import { CameraMode, computeCameraTargetPose } from './cameraState';
 import {
@@ -34,6 +38,9 @@ const SUN_DIR = new THREE.Vector3(48, 9, -18).normalize();
 export class OrbitalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
+  public readonly lightRig = new StellarLightRig();
+  private envRebuiltAt = -Infinity;
+  private readonly tmpMoonPos = new THREE.Vector3();
   private readonly bloomPass: UnrealBloomPass;
   private readonly cinematicGradePass: ShaderPass;
   private readonly starfieldMat!: THREE.ShaderMaterial;
@@ -88,7 +95,7 @@ export class OrbitalScene {
 
   private readonly desiredPos = new THREE.Vector3(8, 15, 46);
   private readonly desiredLookAt = new THREE.Vector3(0, 0, 0);
-  private readonly envRenderTarget: THREE.WebGLRenderTarget;
+  private envRenderTarget: THREE.WebGLRenderTarget;
 
   private readonly callbacks: SceneSelectionCallbacks;
 
@@ -109,8 +116,17 @@ export class OrbitalScene {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x020308);
-    this.envRenderTarget = this.createSpaceEnvironmentMap();
+    // Shared Light and Matter: The Unfallen Star at the origin drives eclipses, emitter light
+    // and a reflection environment built from its real direction.
+    this.lightRig.setStars([{ position: new THREE.Vector3(), color: new THREE.Color(0xfff1dc), radius: 18, intensity: 1.0 }]);
+    this.envRenderTarget = this.lightRig.buildEnvironment(this.renderer, SUN_DIR.clone().multiplyScalar(-120))!;
     this.scene.environment = this.envRenderTarget.texture;
+    setDrakkenMaterialHook((root, strainId) => {
+      const entry = getDraxisEntry(strainId);
+      const channels = applyMaterialStandard(root, materialFamilyFor(entry?.family, entry?.visualContract?.materials));
+      this.lightRig.injectIntoTree(root);
+      return channels;
+    });
 
     const aspect = w / h;
     this.camera = new THREE.PerspectiveCamera(44, aspect, 0.2, 2600);
@@ -286,6 +302,7 @@ export class OrbitalScene {
       envMapIntensity: 0.08,
     });
     applyRingShadowHook(planetMat, 'planet-ring-shadow-v2');
+    this.lightRig.injectInto(planetMat);
     this.planetMesh = new THREE.Mesh(planetGeo, planetMat);
     this.planetMesh.castShadow = true;
     this.planetMesh.receiveShadow = true;
@@ -525,6 +542,7 @@ export class OrbitalScene {
       metalness: 0.04,
       envMapIntensity: 0.0,
     });
+    this.lightRig.injectInto(moonMat);
     this.moonMesh = new THREE.Mesh(moonGeo, moonMat);
     this.moonMesh.castShadow = true;
     this.moonMesh.receiveShadow = true;
@@ -545,30 +563,6 @@ export class OrbitalScene {
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('resize', this.onResize);
-  }
-
-  private createSpaceEnvironmentMap(): THREE.WebGLRenderTarget {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x05070e);
-
-    const sunDisc = new THREE.Mesh(
-      new THREE.SphereGeometry(4.5, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xfff6e4 }),
-    );
-    sunDisc.position.copy(SUN_DIR).multiplyScalar(30);
-    envScene.add(sunDisc);
-
-    const rimPanel = new THREE.Mesh(
-      new THREE.SphereGeometry(8, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0x1c3052 }),
-    );
-    rimPanel.position.copy(SUN_DIR).multiplyScalar(-30);
-    envScene.add(rimPanel);
-
-    const rt = pmrem.fromScene(envScene, 0.04);
-    pmrem.dispose();
-    return rt;
   }
 
   private createStarfield(): THREE.Points {
@@ -746,6 +740,32 @@ export class OrbitalScene {
     await this.systemScene.swapDrakkenAsset(strainId, assetId);
   }
 
+  /** Occluders (Prime, its moon), active Drakken emitters, and a throttled reflection rebuild. */
+  private syncLightRig(engine: OrbitalConstructionEngine): void {
+    this.moonMesh.getWorldPosition(this.tmpMoonPos);
+    this.lightRig.setOccluders([
+      { center: this.tmpPrimePos.clone(), radius: PLANET_RADIUS },
+      { center: this.tmpMoonPos.clone(), radius: 2.1 },
+    ]);
+    this.systemScene.submitLightEmitters(this.lightRig, engine.campaign);
+    this.lightRig.commitEmitters();
+    const now = performance.now();
+    if (now - this.envRebuiltAt > 2000) {
+      this.envRebuiltAt = now;
+      const rt = this.lightRig.buildEnvironment(this.renderer, this.tmpPrimePos, this.envRenderTarget);
+      if (rt) {
+        this.envRenderTarget.dispose();
+        this.envRenderTarget = rt;
+        this.scene.environment = rt.texture;
+      }
+    }
+  }
+
+  /** Quality tier → local emitter budget. */
+  public setLightQuality(presetId: string): void {
+    this.lightRig.setQuality(presetId);
+  }
+
   /** Visible renderable objects grouped by top-level scene child (perf triage). */
   public getDrawBreakdown(maxDepth = 2): Record<string, number> {
     const out: Record<string, number> = {};
@@ -785,6 +805,7 @@ export class OrbitalScene {
     const primePos = engine.campaign.bodies.fallenstar_prime.position;
     this.tmpPrimePos.set(primePos.x, primePos.y, primePos.z);
     this.primeSystemGroup.position.copy(this.tmpPrimePos);
+    this.syncLightRig(engine);
 
     // Compute dynamic vector from Fallenstar Prime toward The Unfallen Star (0,0,0)
     this.tmpSunDir.set(-primePos.x, -primePos.y, -primePos.z);

@@ -30,6 +30,8 @@ import { LocationLoadCoordinator, type LocationLoadToken } from '../cartographer
 import { evaluateEllipticalOrbitPoint, sampleOrbitTrajectory } from '../cartographer/orbitalTruth';
 import type { AnimationLodTier, EntityAnimatorHandle } from '../cartographer/entityArticulation';
 import { TouchInteractionEngine } from '../cartographer/touchEngine';
+import { StellarLightRig, type StellarSource } from '../visual/lightRig';
+import { updateEmissiveActivity } from '../visual/materialStandard';
 import { bindCanvasInput } from '../cartographer/canvasInputBinding';
 
 const isVec3 = (v: [number, number, number] | null): v is [number, number, number] => v !== null;
@@ -78,7 +80,9 @@ export class WorldbuilderScene {
   private collapseElapsed = 0;
   private destructionStats = { bodiesConsumed: 0, entitiesConsumed: 0, gatesConsumed: 0 };
 
-  private ambientLight = new THREE.AmbientLight(0x334155, 0.55);
+  // Shared Light and Matter: space is dark; fill comes from the rig's tiny ambient + bounce.
+  private ambientLight = new THREE.AmbientLight(0x334155, 0.07);
+  public readonly lightRig = new StellarLightRig();
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
   private cinematicGradePass: ShaderPass;
@@ -168,7 +172,7 @@ export class WorldbuilderScene {
     });
 
     this.scene.background = new THREE.Color(0x03050a);
-    this.envRenderTarget = this.createSpaceEnvironmentMap();
+    this.envRenderTarget = this.lightRig.buildEnvironment(this.renderer)!;
     this.scene.environment = this.envRenderTarget.texture;
     this.scene.add(this.ambientLight);
 
@@ -359,24 +363,6 @@ export class WorldbuilderScene {
     }
   }
 
-  private createSpaceEnvironmentMap(): THREE.WebGLRenderTarget {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x03060d);
-    const warm = new THREE.Mesh(new THREE.SphereGeometry(6, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffd28e }));
-    warm.position.set(24, 6, -12);
-    const azure = new THREE.Mesh(new THREE.SphereGeometry(8, 12, 12), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
-    azure.position.set(-22, -10, 18);
-    envScene.add(warm, azure);
-    const rt = pmrem.fromScene(envScene, 0.04);
-    warm.geometry.dispose();
-    (warm.material as THREE.Material).dispose();
-    azure.geometry.dispose();
-    (azure.material as THREE.Material).dispose();
-    pmrem.dispose();
-    return rt;
-  }
-
   private buildStarfield(): THREE.Points {
     const count = 4200;
     const pos = new Float32Array(count * 3);
@@ -473,6 +459,45 @@ export class WorldbuilderScene {
     this.onStarLongPress = cb;
   }
 
+  /** Feeds the shared light rig: real stars, the largest bodies as occluders, active emitters. */
+  private syncLightRig(collapsed: boolean): void {
+    const tmp = new THREE.Vector3();
+    const stars: StellarSource[] = [];
+    if (!collapsed) {
+      this.stars.forEach((s) => {
+        s.rig.group.getWorldPosition(tmp);
+        stars.push({ position: tmp.clone(), color: new THREE.Color(s.cfg.colorHex), radius: s.cfg.radius, intensity: 1.15 });
+      });
+    }
+    this.lightRig.setStars(stars);
+    const occ: { center: THREE.Vector3; radius: number }[] = [];
+    this.bodies.forEach((b) => {
+      b.rig.group.getWorldPosition(tmp);
+      occ.push({ center: tmp.clone(), radius: b.cfg.radius });
+    });
+    occ.sort((a, b) => b.radius - a.radius);
+    this.lightRig.setOccluders(occ);
+    if (!collapsed) {
+      this.entities.forEach((ent) => {
+        if (!ent.cfg.effectEnabled || !ent.cfg.visible) return;
+        ent.visual.group.getWorldPosition(tmp);
+        this.lightRig.submitEmitter(tmp, ent.cfg.effectColor || '#38bdf8', 0.55 * ent.cfg.effectIntensity, 2.5 * ent.cfg.effectReach * ent.cfg.scale);
+      });
+    }
+    this.lightRig.commitEmitters();
+  }
+
+  /** Rebuilds the reflection environment from the real stars when they change. */
+  private refreshLightEnvironment(): void {
+    this.syncLightRig(Boolean(this.system?.locationMeta?.starCollapsed));
+    const rt = this.lightRig.buildEnvironment(this.renderer, new THREE.Vector3(), this.envRenderTarget);
+    if (rt) {
+      this.envRenderTarget.dispose();
+      this.envRenderTarget = rt;
+      this.scene.environment = rt.texture;
+    }
+  }
+
   public setOnPlacementTap(cb: (pos: [number, number, number]) => void): void {
     this.onPlacementTap = cb;
   }
@@ -497,7 +522,8 @@ export class WorldbuilderScene {
   }
 
   /** R33: quality preset caps pixel ratio (on top of the render profile's cap) and bloom. */
-  public applyQuality(spec: { pixelRatioCap: number; bloomEnabled: boolean }): void {
+  public applyQuality(spec: { id?: string; pixelRatioCap: number; bloomEnabled: boolean }): void {
+    if (spec.id) this.lightRig.setQuality(spec.id);
     this.qualityPixelCap = spec.pixelRatioCap;
     this.bloomPass.enabled = spec.bloomEnabled;
     this.applyPixelRatio();
@@ -518,6 +544,8 @@ export class WorldbuilderScene {
   public setRenderProfile(profileId: LivingAllRenderProfileId): void {
     this.renderProfile = profileId;
     applyRenderProfile(profileId, this.renderer, this.scene, this.ambientLight);
+    // Realistic profiles keep space dark; stylised/inspection profiles keep their flat fill.
+    if (profileId !== 'cel_shaded_starsilk' && profileId !== 'asset_inspection') this.ambientLight.intensity *= 0.15;
     this.applyPixelRatio();
     const autoLod: AnimationLodTier =
       profileId === 'low_resource'
@@ -604,7 +632,13 @@ export class WorldbuilderScene {
         this.scene.add(rig.group);
         this.stars.set(s.id, { cfg: s, rig });
         if (starsilkOn) {
-          const ribbon = createStarsilkRibbon(s.radius, sys.seed);
+          // Starsilk always drifts toward the NEAREST star: keep each star's strands inside its own region.
+          let nearest = Infinity;
+          for (const o of sys.stars) {
+            if (o.id === s.id) continue;
+            nearest = Math.min(nearest, Math.hypot(o.position[0] - s.position[0], o.position[1] - s.position[1], o.position[2] - s.position[2]));
+          }
+          const ribbon = createStarsilkRibbon(s.radius, sys.seed + sys.stars.indexOf(s) * 17, nearest);
           this.scene.add(ribbon.group);
           this.ribbons.set(s.id, ribbon);
         }
@@ -612,7 +646,7 @@ export class WorldbuilderScene {
     }
 
     for (const b of sys.bodies) {
-      const rig = createPlanetVisual(b);
+      const rig = createPlanetVisual(b, this.lightRig);
       const pts = sampleOrbitTrajectory(b.orbit, 96).map(([x, y, z]) => new THREE.Vector3(x, y, z));
       const orbitLine = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(pts),
@@ -629,6 +663,8 @@ export class WorldbuilderScene {
       this.scene.add(gateRig.group);
       this.zipGates.set(g.id, gateRig);
     }
+
+    this.refreshLightEnvironment();
 
     for (const e of sys.entities) {
       if (!this.loadCoordinator.isCurrent(token)) return;
@@ -652,6 +688,7 @@ export class WorldbuilderScene {
     visual.group.scale.setScalar(e.scale);
     visual.group.visible = e.visible;
     visual.animator?.setAnimationLod(this.animationLod);
+    this.lightRig.injectIntoTree(visual.group);
     const effect = new WorldbuilderCausalEffect(e.effectColor || '#38bdf8');
     this.scene.add(visual.group, effect.worldGroup);
     this.entities.set(e.id, { cfg: e, visual, effect });
@@ -877,6 +914,11 @@ export class WorldbuilderScene {
     const tmpOrigin = new THREE.Vector3();
     this.entities.forEach((ent) => {
       if (!collapsed) ent.visual.animator?.update(stepDt);
+      updateEmissiveActivity(
+        ent.visual.emissiveChannels,
+        collapsed ? 0 : ent.cfg.effectEnabled ? 0.35 + 0.65 * Math.min(1, ent.cfg.effectIntensity) : 0.2,
+        this.simTime,
+      );
       ent.visual.group.getWorldPosition(tmpOrigin);
       ent.effect.update(
         dt,
@@ -889,6 +931,7 @@ export class WorldbuilderScene {
       );
     });
 
+    this.syncLightRig(collapsed);
     this.cameraDirector.update(dt, this.camera, this.controls.target, this.resolveWorldPosition);
     this.controls.update();
     if (this.placementMarker.visible) {

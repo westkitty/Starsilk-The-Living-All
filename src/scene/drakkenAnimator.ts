@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { collectArticulationNodes } from '../visual/renderBudget';
+import { updateEmissiveActivity, type EmissiveChannel } from '../visual/materialStandard';
 import { DrakkenUnitState } from '../sim/forceComposition';
 import { DrakkenAnimationProfile } from './drakkenRegistry';
 import type { AnimationLodTier } from '../cartographer/entityArticulation';
@@ -46,6 +47,12 @@ export class DrakkenAnimator {
       if (action.isRunning()) count++;
     }
     return count;
+  }
+
+  private emissiveChannels: EmissiveChannel[] = [];
+
+  public setEmissiveChannels(channels: EmissiveChannel[]): void {
+    this.emissiveChannels = channels;
   }
 
   public bindModel(root: THREE.Object3D, clips: readonly THREE.AnimationClip[]): void {
@@ -142,6 +149,7 @@ export class DrakkenAnimator {
     // Apply topology-specific secondary articulation driven by simulation time & state
     const root = this.modelRoot;
     const amp = isWorking ? 1.0 : isMoving ? 0.65 : 0.2;
+    updateEmissiveActivity(this.emissiveChannels, isWorking ? 1 : isMoving ? 0.5 : 0.15, simTime);
     const articulateChildren = !this.mixer && this.lodTier !== 'low_resource';
     const childDamp = this.lodTier === 'balanced' ? 0.7 : 1.0;
 

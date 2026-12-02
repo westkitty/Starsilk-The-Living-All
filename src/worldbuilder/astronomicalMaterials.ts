@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { STAR_LIGHT_INTENSITY, STARSILK_LIGHTING_GLSL, StellarLightRig } from '../visual/lightRig';
+
+/** Fallback rig for callers that do not supply one (tests, previews). */
+const DEFAULT_RIG = new StellarLightRig();
 import type { CelestialBodyConfig, StarConfig } from './types';
 
 export interface StarVisualRig {
@@ -136,7 +140,7 @@ export function createStarVisual(cfg: StarConfig): StarVisualRig {
   const prominenceShell = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 1.14, 32, 20), coronaMat);
   group.add(corona, prominenceShell);
 
-  const light = new THREE.PointLight(color, 3.4, 0, 0.22);
+  const light = new THREE.PointLight(color, STAR_LIGHT_INTENSITY, 0, 0); // compressed-scale policy: no in-system falloff
   group.add(light);
 
   return {
@@ -173,6 +177,7 @@ const PLANET_VERT = `
 `;
 
 const PLANET_FRAG = `
+${STARSILK_LIGHTING_GLSL}
   uniform float uSeed;
   uniform int uType; // 0=terrestrial,1=gas,2=rocky,3=cryo,4=volcanic,5=oceanic,6=inhabited
   uniform vec3 uPrimary;
@@ -248,26 +253,29 @@ const PLANET_FRAG = `
     }
 
     vec3 N = normalize(vWorldNormal);
-    vec3 L = normalize(uStarPos - vWorldPos);
     vec3 V = normalize(cameraPosition - vWorldPos);
+    // Shared Light and Matter: every star, with analytic eclipses by moons/planets.
+    vec3 starLight = ssStarDiffuse(vWorldPos, N);
+    vec3 L = ssPrimaryStarDir(vWorldPos);
     float ndl = dot(N, L);
-    float diff = max(0.045, ndl);
-    vec3 lit = albedo * diff;
+    float sunVis = uSsStarCount > 0 ? ssOcclusion(vWorldPos, uSsStarPos[0], uSsStarRadius[0]) : 1.0;
+    vec3 lit = albedo * (starLight + uSsAmbient + uSsFlash + ssEmitterDiffuse(vWorldPos, N));
 
-    // Blinn-Phong Ocean Sun-Glint
+    // Ocean sun-glint (primary star, eclipse-aware)
     if (seaMask > 0.5 && ndl > 0.0) {
       vec3 H = normalize(L + V);
-      float spec = pow(max(0.0, dot(N, H)), 46.0) * 0.65;
-      lit += vec3(0.9, 0.96, 1.0) * spec;
+      float spec = pow(max(0.0, dot(N, H)), 46.0) * 0.65 * sunVis;
+      lit += (uSsStarCount > 0 ? uSsStarColor[0] : vec3(1.0)) * spec;
     }
 
-    // Rayleigh Terminator Scattering (warm twilight rim)
+    // Twilight band (warm terminator), dimmed inside eclipse shadow
     float term = smoothstep(0.24, -0.02, ndl) * smoothstep(-0.26, 0.02, ndl);
-    lit += mix(vec3(0.95, 0.38, 0.16), uAtmoColor, 0.35) * term * 0.22;
+    lit += mix(vec3(0.95, 0.38, 0.16), uAtmoColor, 0.35) * term * 0.22 * sunVis;
 
-    // Night-side city lights for inhabited worlds
-    if (uInhabited > 0.5 && ndl < 0.08 && nVal > uOcean * 0.85) {
-      float city = smoothstep(0.68, 0.78, fine) * smoothstep(0.08, -0.25, ndl);
+    // Night-side city lights for inhabited worlds (also switch on inside eclipse shadow)
+    float darkness = max(smoothstep(0.08, -0.25, ndl), 1.0 - sunVis);
+    if (uInhabited > 0.5 && nVal > uOcean * 0.85) {
+      float city = smoothstep(0.68, 0.78, fine) * darkness;
       lit += vec3(1.0, 0.78, 0.38) * city * 0.95 * (1.0 - uScar * 0.85);
     }
 
@@ -276,6 +284,7 @@ const PLANET_FRAG = `
 `;
 
 const CLOUD_FRAG = `
+${STARSILK_LIGHTING_GLSL}
   uniform float uTime;
   uniform float uCoverage;
   uniform vec3 uStarPos;
@@ -304,9 +313,9 @@ const CLOUD_FRAG = `
     float alpha = smoothstep(1.0 - uCoverage * 0.75, 0.92, n) * 0.65;
     if (alpha < 0.02) discard;
 
-    vec3 L = normalize(uStarPos - vWorldPos);
-    float diff = max(0.08, dot(normalize(vWorldNormal), L));
-    gl_FragColor = vec4(vec3(0.92, 0.96, 1.0) * diff, alpha);
+    vec3 N = normalize(vWorldNormal);
+    vec3 light = ssStarDiffuse(vWorldPos, N) + uSsAmbient * 2.0 + uSsFlash;
+    gl_FragColor = vec4(vec3(0.92, 0.96, 1.0) * light, alpha);
   }
 `;
 
@@ -322,7 +331,7 @@ function mapPlanetTypeInt(t: CelestialBodyConfig['planetType']): number {
   }
 }
 
-export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
+export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRig = DEFAULT_RIG): PlanetVisualRig {
   const group = new THREE.Group();
   group.name = `BODY_${cfg.id}`;
   group.rotation.z = THREE.MathUtils.degToRad(cfg.axialTiltDeg);
@@ -340,6 +349,7 @@ export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
       uStarPos: { value: new THREE.Vector3() },
       uInhabited: { value: cfg.inhabitedLights ? 1 : 0 },
       uAtmoColor: { value: new THREE.Color(cfg.atmosphereColor) },
+      ...rig.uniforms,
     },
     vertexShader: PLANET_VERT,
     fragmentShader: PLANET_FRAG,
@@ -356,6 +366,7 @@ export function createPlanetVisual(cfg: CelestialBodyConfig): PlanetVisualRig {
         uTime: { value: 0 },
         uCoverage: { value: cfg.cloudCoverage },
         uStarPos: { value: new THREE.Vector3() },
+        ...rig.uniforms,
       },
       vertexShader: PLANET_VERT,
       fragmentShader: CLOUD_FRAG,

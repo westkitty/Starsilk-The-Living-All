@@ -317,6 +317,7 @@ const governor = worldbuilder.renderGovernor;
 const applyQualityEverywhere = () => {
   const spec = governor.getPreset();
   scene.applyQuality(spec);
+  scene.setLightQuality(spec.id);
   worldbuilder.applyQuality(spec);
 };
 governor.subscribe(applyQualityEverywhere);

@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { optimizeModelForRendering } from '../visual/renderBudget';
+import { StellarLightRig } from '../visual/lightRig';
+import { applyMaterialStandard, materialFamilyFor, type EmissiveChannel } from '../visual/materialStandard';
 import {
   DRAXIS_ARCHETYPES,
   DRAXIS_CATALOG_CONFLICT,
@@ -146,7 +148,9 @@ class DraxisLabApp {
 
   private diagnosticMode: DraxisDiagnosticMode = 'textured';
   private isolationMode: DraxisIsolationMode = 'full';
-  private lightingPreset: DraxisLightingPreset = 'studio';
+  private lightingPreset: DraxisLightingPreset = 'in_situ';
+  private readonly lightRig = new StellarLightRig();
+  private inSituEnv: THREE.WebGLRenderTarget | null = null;
 
   private scaleState: DraxisScaleState = {
     mode: 'normalized',
@@ -227,6 +231,7 @@ class DraxisLabApp {
     );
     this.axesHelper.visible = this.showAxes;
     this.sandboxGroup.visible = false;
+    this.applyLighting(this.lightingPreset);
 
     this.compareScene.background = new THREE.Color(0x070a10);
     this.compareScene.add(
@@ -526,6 +531,7 @@ class DraxisLabApp {
       const wrapper = new THREE.Group();
       wrapper.add(this.primaryModelRoot);
       optimizeModelForRendering(wrapper, gltf.animations);
+      this.primaryAnimatorChannels = this.prepareMaterials(wrapper, entry);
       this.primaryModelRoot = wrapper;
       this.primaryContainer.add(wrapper);
 
@@ -533,6 +539,7 @@ class DraxisLabApp {
       this.applyPrimaryScale();
       this.primaryAnimator.setProfile(entry.animationProfile);
       this.primaryAnimator.bind(wrapper, gltf.animations);
+      this.primaryAnimator.setEmissiveChannels(this.primaryAnimatorChannels);
       this.primaryEffects.configure(entry);
       this.diagnostics.applyMode(this.diagnosticMode, wrapper, entry);
       this.applyCameraPreset('three_quarter');
@@ -553,6 +560,7 @@ class DraxisLabApp {
       const wrap = new THREE.Group();
       wrap.add(gltf.scene);
       optimizeModelForRendering(wrap, gltf.animations);
+      const compareChannels = this.prepareMaterials(wrap, entry);
       this.compareModelRoot = wrap;
       const s = computeEffectiveCreatureScale(maxExtent, entry.defaultInspectionSize, entry.visualContract.canonicalScaleMeters, this.scaleState);
       wrap.scale.setScalar(s);
@@ -561,6 +569,7 @@ class DraxisLabApp {
       this.compareAnimator?.dispose();
       this.compareAnimator = new DraxisAnimator(entry.animationProfile);
       this.compareAnimator.bind(wrap, gltf.animations);
+      this.compareAnimator.setEmissiveChannels(compareChannels);
     } catch (err) {
       console.error('Failed to load compare GLB', entry.glbPath, err);
     }
@@ -590,9 +599,33 @@ class DraxisLabApp {
     this.controls.update();
   }
 
+  private primaryAnimatorChannels: EmissiveChannel[] = [];
+
+  /** Material standard + shared rig injection for every model DRAXIS shows. */
+  private prepareMaterials(root: THREE.Object3D, entry: DraxisModelEntry): EmissiveChannel[] {
+    const channels = applyMaterialStandard(root, materialFamilyFor(entry.family, entry.visualContract?.materials));
+    this.lightRig.injectIntoTree(root);
+    return channels;
+  }
+
   private applyLighting(preset: DraxisLightingPreset): void {
     this.lightingPreset = preset;
-    if (preset === 'studio') {
+    this.ambientLight.intensity = 0.75;
+    this.scene.environment = null;
+    if (preset === 'in_situ') {
+      // Shared Light and Matter: the creature as it appears in space — one star, dark sky,
+      // reflections from that star, faint cool bounce. Same rig as canon and Worldbuilder.
+      this.keyLight.color.setHex(0xfff1dc);
+      this.keyLight.intensity = 2.5;
+      this.fillLight.color.setHex(0x1e3a5f);
+      this.fillLight.intensity = 0.18;
+      this.ambientLight.intensity = 0.08;
+      this.lightRig.setStars([
+        { position: this.keyLight.position.clone().multiplyScalar(40), color: new THREE.Color(0xfff1dc), radius: 30, intensity: 1 },
+      ]);
+      if (!this.inSituEnv) this.inSituEnv = this.lightRig.buildEnvironment(this.renderer);
+      this.scene.environment = this.inSituEnv ? this.inSituEnv.texture : null;
+    } else if (preset === 'studio') {
       this.keyLight.color.setHex(0xfff4e6);
       this.keyLight.intensity = 2.1;
       this.fillLight.color.setHex(0x60a5fa);
@@ -810,6 +843,7 @@ class DraxisLabApp {
           ${(['front', 'rear', 'left', 'right', 'top', 'bottom', 'three_quarter', 'reset'] as DraxisCameraPreset[]).map((c) => `<button class="dx-btn dx-cam-pre" data-cam="${c}" type="button">${c}</button>`).join('')}
         </div>
         <select id="dx-light-mode" class="dx-select">
+          <option value="in_situ" ${this.lightingPreset === 'in_situ' ? 'selected' : ''}>Lighting: In-situ (shared rig)</option>
           <option value="studio" ${this.lightingPreset === 'studio' ? 'selected' : ''}>Lighting: Studio</option>
           <option value="unfallen_star" ${this.lightingPreset === 'unfallen_star' ? 'selected' : ''}>Lighting: Unfallen Star</option>
           <option value="eclipse_crimson" ${this.lightingPreset === 'eclipse_crimson' ? 'selected' : ''}>Lighting: Blood Eclipse</option>
@@ -1059,6 +1093,7 @@ class DraxisLabApp {
     const wrap = new THREE.Group();
     wrap.add(gltf.scene);
     optimizeModelForRendering(wrap, gltf.animations);
+    const sandboxChannels = this.prepareMaterials(wrap, entry);
     wrap.position.set(...position);
     wrap.rotation.y = rotationY;
     const effScale = computeEffectiveCreatureScale(maxExtent, entry.defaultInspectionSize, entry.visualContract.canonicalScaleMeters, {
@@ -1069,6 +1104,7 @@ class DraxisLabApp {
     item.root = wrap;
     item.rawExtent = maxExtent;
     item.animator.bind(wrap, gltf.animations);
+    item.animator.setEmissiveChannels(sandboxChannels);
     item.animator.selectSemantic(animation);
     item.effects.configure(entry);
     item.effects.setEnabled(effectsEnabled);
