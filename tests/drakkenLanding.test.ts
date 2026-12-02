@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { DrakkenLanding, hopSchedule, landingSiteDirection, shouldLand, surfaceTrack } from '../src/scene/drakkenLanding';
+import { DrakkenLanding, LANDED_SCALE, hopSchedule, landingSiteDirection, shouldLand, surfaceTrack } from '../src/scene/drakkenLanding';
 
 const body = () => ({ center: new THREE.Vector3(58, 0, 0), radius: 10, spin: 0, gaseous: false });
-const pose = (p: THREE.Vector3) => ({ position: p.clone(), quaternion: new THREE.Quaternion() });
+const pose = (p: THREE.Vector3) => ({ position: p.clone(), quaternion: new THREE.Quaternion(), scale: 1 });
 
 describe('Drakken landing', () => {
   it('working strains land; orbital roles and titans do not', () => {
@@ -29,7 +29,8 @@ describe('Drakken landing', () => {
     expect(l.landedAmount('005_tremorhound')).toBe(1);
     const alt = p.position.distanceTo(b.center);
     expect(alt).toBeGreaterThan(10);
-    expect(alt).toBeLessThan(10 + 5 * 0.4);
+    expect(alt).toBeLessThan(10 + 5 * LANDED_SCALE * 0.4);
+    expect(p.scale).toBeCloseTo(LANDED_SCALE, 6);
     // Up axis of the creature points away from the body centre.
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(p.quaternion);
     expect(up.dot(p.position.clone().sub(b.center).normalize())).toBeGreaterThan(0.95);
@@ -55,6 +56,8 @@ describe('Drakken landing', () => {
     const b = body();
     let prev: THREE.Vector3 | null = null;
     let maxStep = 0;
+    let lastScale = 0;
+    let minScale = 1;
     for (let i = 0; i < 60 * 120; i++) {
       const t = i / 60;
       const state = t < 100 ? 'active' : 'departing';
@@ -63,8 +66,13 @@ describe('Drakken landing', () => {
       l.apply('003_fault_tongue', state, b, 5, t, 1 / 60, p);
       if (prev) maxStep = Math.max(maxStep, p.position.distanceTo(prev));
       prev = p.position.clone();
+      lastScale = p.scale;
+      minScale = Math.min(minScale, p.scale);
     }
     expect(maxStep).toBeLessThan(0.6);
+    // Shrinks on the ground, full size again after lift-off.
+    expect(minScale).toBeCloseTo(LANDED_SCALE, 6);
+    expect(lastScale).toBe(1);
   });
 
   it('work sites are deterministic and avoid the poles', () => {

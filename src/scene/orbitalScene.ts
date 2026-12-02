@@ -1207,7 +1207,8 @@ export class OrbitalScene {
           const tangent = new THREE.Vector3(0, 1, 0).cross(n);
           if (tangent.lengthSq() < 1e-6) tangent.set(1, 0, 0);
           tangent.normalize();
-          const d = Math.max(9.0, trackedRadius * 3.4);
+          // Landed Drakken are drawn at LANDED_SCALE, so frame them closer.
+          const d = Math.max(5.0, trackedRadius * 1.6);
           this.desiredPos.copy(hp).addScaledVector(n, d * 0.8).addScaledVector(tangent, d * 0.55);
         }
       }

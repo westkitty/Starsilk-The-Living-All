@@ -158,7 +158,7 @@ export class SystemScene {
   private readonly tmpCryo = new THREE.Vector3();
   private readonly tmpRocky = new THREE.Vector3();
   private readonly landingBody: LandingBody = { center: new THREE.Vector3(), radius: 1, spin: 0, gaseous: false };
-  private readonly landingPose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+  private readonly landingPose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: 1 };
   private readonly atmospheres = new Map<SystemBodyId, ScatteringAtmosphere>();
   private readonly starsilkOrigin = new THREE.Vector3(0, 0, 0);
   private readonly unfallenStarCoronaOuter: THREE.Sprite;
@@ -765,6 +765,7 @@ export class SystemScene {
       );
       handle.group.position.copy(pose.position);
       handle.group.quaternion.copy(pose.quaternion);
+      handle.group.scale.setScalar(pose.scale);
       handle.update(unit, simTime, dt);
     }
 

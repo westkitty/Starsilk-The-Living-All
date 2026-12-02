@@ -24,7 +24,15 @@ export interface LandingBody {
 export interface LandingPose {
   position: THREE.Vector3;
   quaternion: THREE.Quaternion;
+  /** Uniform scale of the creature (1 in flight, LANDED_SCALE on the ground). */
+  scale: number;
 }
+
+/**
+ * Landed Drakken are drawn smaller than in flight: at flight scale (5-6 units) a creature on
+ * Prime (radius 10) reads as a moon sitting on it rather than something working its surface.
+ */
+export const LANDED_SCALE = 0.4;
 
 /** Strains that never land (orbital titan, ring anchor). */
 const NEVER_LAND = new Set(['031_nullthorn', '029_ringthroat']);
@@ -149,6 +157,7 @@ export class DrakkenLanding {
     if (simDt < 0 || simDt > 2) a = land ? 1 : 0; // seek / restart: snap
     else a = land ? Math.min(1, a + simDt * LAND_RATE) : Math.max(0, a - simDt * LAND_RATE);
     this.alpha.set(strainId, a);
+    pose.scale = 1;
     if (a <= 0 || !body) {
       this.smoothQ.delete(strainId);
       return;
@@ -169,9 +178,12 @@ export class DrakkenLanding {
       this.tangent.applyAxisAngle(Y_AXIS, body.spin);
     }
 
+    const e = a * a * (3 - 2 * a);
+    const scale = 1 + (LANDED_SCALE - 1) * e;
+    const size = creatureSize * scale;
     // Stand on rock with the belly just above the surface; wade into gas giant cloud decks.
-    const clearance = body.gaseous ? -creatureSize * 0.12 : creatureSize * 0.28;
-    const altitude = body.radius + clearance + hop * (body.radius * 0.22 + creatureSize * 0.6);
+    const clearance = body.gaseous ? -size * 0.12 : size * 0.28;
+    const altitude = body.radius + clearance + hop * (body.radius * 0.22 + size * 0.6);
     this.landedP.copy(body.center).addScaledVector(this.dir, altitude);
 
     this.right.crossVectors(this.dir, this.tangent).normalize();
@@ -187,10 +199,10 @@ export class DrakkenLanding {
       q.slerp(this.landedQ, 1 - Math.exp(-simDt * 2.5));
     }
 
-    const e = a * a * (3 - 2 * a);
     // Touchdown arcs in from above rather than cutting through the crust.
     const approachLift = Math.sin(Math.PI * e) * creatureSize * 0.8;
     pose.position.lerp(this.landedP, e).addScaledVector(this.dir, approachLift * (1 - e));
     pose.quaternion.slerp(q, e);
+    pose.scale = scale;
   }
 }
