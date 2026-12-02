@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { STAR_LIGHT_INTENSITY, STARSILK_LIGHTING_GLSL, StellarLightRig } from '../visual/lightRig';
 import { createScatteringAtmosphere, type ScatteringAtmosphere } from '../visual/atmosphere';
+import { PlanetaryMemory } from '../visual/planetaryMemory';
 
 /** Fallback rig for callers that do not supply one (tests, previews). */
 const DEFAULT_RIG = new StellarLightRig();
@@ -48,6 +49,8 @@ export interface PlanetVisualRig {
   cloudMesh: THREE.Mesh | null;
   atmoMesh: THREE.Mesh | null;
   scarMesh: THREE.Mesh;
+  /** Planetary Memory for this body (deposits from nearby working entities). */
+  memory: PlanetaryMemory;
   update(dt: number, time: number, starPos: THREE.Vector3): void;
   applyConfig(cfg: CelestialBodyConfig): void;
   dispose(): void;
@@ -236,6 +239,9 @@ ${STARSILK_LIGHTING_GLSL}
   uniform vec3 uStarPos;
   uniform float uInhabited;
   uniform vec3 uAtmoColor;
+  uniform sampler2D uMemTex;
+  uniform float uMemHydro;
+  uniform float uMemBio;
 
   varying vec3 vObjPos;
   varying vec3 vWorldNormal;
@@ -299,6 +305,16 @@ ${STARSILK_LIGHTING_GLSL}
       albedo = mix(albedo, vec3(0.98, 0.2, 0.12), crack * 0.88);
     }
 
+    // Planetary Memory: local marks sampled with THREE.SphereGeometry's UV convention.
+    float memPhi = atan(n.z, -n.x);
+    if (memPhi < 0.0) memPhi += 6.2831853;
+    vec4 mem = texture2D(uMemTex, vec2(memPhi / 6.2831853, 0.5 + asin(clamp(n.y, -1.0, 1.0)) / 3.14159265));
+    float recede = seaMask * smoothstep(1.0 - uMemHydro, 1.0, fine + mem.g * 0.5);
+    albedo = mix(albedo, vec3(0.78, 0.74, 0.66), recede * 0.85);
+    albedo = mix(albedo, vec3(dot(albedo, vec3(0.4, 0.4, 0.2))) * vec3(1.05, 0.92, 0.78), clamp(uMemBio + mem.a, 0.0, 1.0) * (1.0 - seaMask) * 0.7);
+    albedo = mix(albedo, albedo * vec3(0.9, 1.05, 0.8), mem.b * 0.4);
+    albedo *= 1.0 - mem.r * 0.5;
+
     vec3 N = normalize(vWorldNormal);
     vec3 V = normalize(cameraPosition - vWorldPos);
     // Shared Light and Matter: every star, with analytic eclipses by moons/planets.
@@ -326,6 +342,8 @@ ${STARSILK_LIGHTING_GLSL}
       lit += vec3(1.0, 0.78, 0.38) * city * 0.95 * (1.0 - uScar * 0.85);
     }
 
+    // Fractures glow from their contact points (emissive, visible on the night side too).
+    lit += vec3(1.0, 0.28, 0.08) * pow(mem.r, 1.4) * 1.4;
     gl_FragColor = vec4(lit, 1.0);
   }
 `;
@@ -381,6 +399,7 @@ function mapPlanetTypeInt(t: CelestialBodyConfig['planetType']): number {
 export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRig = DEFAULT_RIG): PlanetVisualRig {
   const group = new THREE.Group();
   group.name = `BODY_${cfg.id}`;
+  const memory = new PlanetaryMemory();
   group.rotation.z = THREE.MathUtils.degToRad(cfg.axialTiltDeg);
 
   const surfaceMat = new THREE.ShaderMaterial({
@@ -396,6 +415,9 @@ export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRi
       uStarPos: { value: new THREE.Vector3() },
       uInhabited: { value: cfg.inhabitedLights ? 1 : 0 },
       uAtmoColor: { value: new THREE.Color(cfg.atmosphereColor) },
+      uMemTex: { value: memory.texture },
+      uMemHydro: { value: 0 },
+      uMemBio: { value: 0 },
       ...rig.uniforms,
     },
     vertexShader: PLANET_VERT,
@@ -440,17 +462,10 @@ export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRi
   const atmoMesh = atmosphere?.mesh ?? null;
   const atmoCenter = new THREE.Vector3();
 
-  const scarMesh = new THREE.Mesh(
-    new THREE.RingGeometry(cfg.radius * 1.15, cfg.radius * 1.55, 48),
-    new THREE.MeshBasicMaterial({
-      color: 0x991b1b,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: cfg.scarLevel > 0.5 ? (cfg.scarLevel - 0.5) * 0.7 : 0,
-    }),
-  );
-  scarMesh.rotation.x = Math.PI / 2;
-  surfaceMesh.add(scarMesh);
+  // The flat red scar ring is gone: it read as a Blood Ring, which canon reserves for
+  // Fallenstar Prime alone. Scars now live on the surface itself (Planetary Memory).
+  const scarMesh = new THREE.Mesh();
+  scarMesh.visible = false;
 
   let currentCfg = { ...cfg };
 
@@ -461,6 +476,7 @@ export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRi
     cloudMesh,
     atmoMesh,
     scarMesh,
+    memory,
     applyConfig(next: CelestialBodyConfig) {
       currentCfg = { ...next };
       group.rotation.z = THREE.MathUtils.degToRad(next.axialTiltDeg);
@@ -476,12 +492,13 @@ export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRi
       atmosphere?.setDensity(next.atmosphereDensity);
       atmosphere?.setColor(next.atmosphereColor);
       if (cloudMat) cloudMat.uniforms.uCoverage.value = next.cloudCoverage;
-      (scarMesh.material as THREE.MeshBasicMaterial).opacity =
-        next.scarLevel > 0.5 ? (next.scarLevel - 0.5) * 0.7 : 0;
+
     },
     update(dt: number, time: number, starPos: THREE.Vector3) {
       surfaceMat.uniforms.uTime.value = time;
       if (atmosphere) atmosphere.update(group.getWorldPosition(atmoCenter));
+      memory.bake(time);
+      surfaceMat.uniforms.uMemBio.value = Math.min(1, currentCfg.scarLevel * 0.6);
       surfaceMat.uniforms.uStarPos.value.copy(starPos);
       surfaceMesh.rotation.y += dt * currentCfg.rotationSpeed;
       if (cloudMesh && cloudMat) {
@@ -498,8 +515,7 @@ export function createPlanetVisual(cfg: CelestialBodyConfig, rig: StellarLightRi
         (cloudMesh.material as THREE.Material).dispose();
       }
       atmosphere?.dispose();
-      scarMesh.geometry.dispose();
-      (scarMesh.material as THREE.Material).dispose();
+      memory.texture.dispose();
     },
   };
 }

@@ -288,7 +288,25 @@ export class DraxisEnvironmentSystem {
     this.group.scale.setScalar(this.state.envScale);
   }
 
+  private contactPoint: THREE.Vector3 | null = null;
+
+  /** Scars form where the creature actually touches the environment (contact socket). */
+  public setContactPoint(p: THREE.Vector3 | null): void {
+    if (!p) {
+      this.contactPoint = null;
+      return;
+    }
+    // Lock the point once the interaction is under way so the scar stays put afterwards.
+    if (this.contactPoint && this.state.scarLevel > 0.05) return;
+    this.contactPoint = p.clone();
+  }
+
   public update(dt: number, entry?: DraxisModelEntry): void {
+    if (this.contactPoint) {
+      const c = this.aftermathGroup.worldToLocal(this.contactPoint.clone());
+      if (this.scarMesh) this.scarMesh.position.set(c.x, this.scarMesh.position.y, c.z);
+      if (this.stormRing) this.stormRing.position.set(c.x, this.stormRing.position.y, c.z);
+    }
     if (!this.state.running || this.state.paused) return;
 
     this.state.progress = Math.min(1, this.state.progress + dt * 0.08 * this.state.intensity);

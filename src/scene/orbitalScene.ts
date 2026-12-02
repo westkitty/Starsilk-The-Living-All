@@ -9,6 +9,7 @@ import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js
 import { createCinematicGradePass } from './cinematicGradePass';
 import { PLANET_RADIUS, RING_RADIUS, SEGMENT_COUNT } from '../sim/types';
 import { StellarLightRig } from '../visual/lightRig';
+import { PlanetaryMemory, createMemoryUniforms, injectPlanetaryMemory, memoryKindForEffect } from '../visual/planetaryMemory';
 import { createScatteringAtmosphere, setAtmosphereQuality, type ScatteringAtmosphere } from '../visual/atmosphere';
 
 /** Fallenstar Prime's natural sky before the invasion converts it. */
@@ -48,6 +49,9 @@ export class OrbitalScene {
   private readonly composer: EffectComposer;
   public readonly lightRig = new StellarLightRig();
   private primeAtmosphere!: ScatteringAtmosphere;
+  /** Planetary Memory: Fallenstar Prime records where and how it was worked. */
+  public readonly primeMemory = new PlanetaryMemory();
+  private readonly primeMemoryUniforms = createMemoryUniforms(this.primeMemory);
   private readonly events = new SpatialEventBus();
   public readonly field = new EnvironmentField(303, 0.2, 0.04);
   private readonly trauma = new CameraTrauma(0.35, 0.012, 0.8);
@@ -318,6 +322,7 @@ export class OrbitalScene {
     });
     applyRingShadowHook(planetMat, 'planet-ring-shadow-v2');
     this.lightRig.injectInto(planetMat);
+    injectPlanetaryMemory(planetMat, this.primeMemoryUniforms);
     this.planetMesh = new THREE.Mesh(planetGeo, planetMat);
     this.planetMesh.castShadow = true;
     this.planetMesh.receiveShadow = true;
@@ -788,6 +793,23 @@ export class OrbitalScene {
     }
   }
 
+  /** Working Drakken leave persistent marks exactly where they touch Prime. */
+  private recordPrimeMemory(engine: OrbitalConstructionEngine, dt: number): void {
+    if (dt > 0) {
+      this.planetMesh.updateMatrixWorld();
+      for (const unit of engine.campaign.units) {
+        if (unit.targetBodyId !== 'fallenstar_prime') continue;
+        if (unit.activityState !== 'active' && unit.activityState !== 'transferring') continue;
+        const local = this.planetMesh.worldToLocal(new THREE.Vector3(unit.position.x, unit.position.y, unit.position.z));
+        if (local.lengthSq() < 1e-6) continue;
+        const { lat, lon } = PlanetaryMemory.toLatLon(local);
+        const kind = memoryKindForEffect(getDraxisEntry(unit.id)?.effectProfile?.kind);
+        this.primeMemory.deposit(lat, lon, kind, dt * 0.05, kind === 'fracture' ? 0.3 : 0.45);
+      }
+    }
+    this.primeMemory.bake(engine.timeElapsed);
+  }
+
   /** Canon happenings published on the shared event bus (Cause & Consequence). */
   private stepEvents(engine: OrbitalConstructionEngine, dt: number): void {
     const group = engine.campaign.activeGroup;
@@ -815,6 +837,13 @@ export class OrbitalScene {
         propagationSpeed: 14,
         color: '#ff3b45',
       });
+      // The anchor tears a deep fracture into the crust beneath Ringthroat.
+      const rt = engine.campaign.units.find((u) => u.id === '029_ringthroat');
+      if (rt) {
+        const local = this.planetMesh.worldToLocal(new THREE.Vector3(rt.position.x, rt.position.y, rt.position.z));
+        const { lat, lon } = PlanetaryMemory.toLatLon(local);
+        this.primeMemory.deposit(lat, lon, 'fracture', 1.2, 0.45);
+      }
     }
     this.lastAnchored = anchored;
 
@@ -914,6 +943,11 @@ export class OrbitalScene {
       const conv = engine.campaign.bodies.fallenstar_prime.atmosphereConverted;
       this.primeAtmosphere.setColor(PRIME_SKY.clone().lerp(PRIME_CONVERTED_SKY, conv));
       this.primeAtmosphere.setHaze(0.2 + conv * 0.9);
+      const prime = engine.campaign.bodies.fallenstar_prime;
+      this.primeMemoryUniforms.uMemHydro.value = prime.hydrologicalShift;
+      this.primeMemoryUniforms.uMemBio.value = prime.biosphereHarvestedRatio;
+      this.primeMemoryUniforms.uMemConv.value = conv;
+      this.recordPrimeMemory(engine, realDeltaSeconds);
     }
 
     // Compute dynamic vector from Fallenstar Prime toward The Unfallen Star (0,0,0)

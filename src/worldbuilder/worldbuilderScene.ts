@@ -35,6 +35,7 @@ import { TouchInteractionEngine } from '../cartographer/touchEngine';
 import { STAR_LIGHT_INTENSITY, StellarLightRig, type StellarSource } from '../visual/lightRig';
 import { setAtmosphereQuality } from '../visual/atmosphere';
 import { EnvironmentField, setActiveEnvironmentField, type FieldSource } from '../visual/environmentField';
+import { PlanetaryMemory, memoryKindForEffect } from '../visual/planetaryMemory';
 import { getDraxisEntry } from '../draxis/draxisRegistry';
 import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
 import { updateEmissiveActivity } from '../visual/materialStandard';
@@ -497,6 +498,32 @@ export class WorldbuilderScene {
       });
     }
     this.lightRig.commitEmitters();
+  }
+
+  /** Planetary Memory: entities working close to a body leave marks where they act. */
+  private recordPlanetaryMemory(dt: number): void {
+    if (dt <= 0) return;
+    const tmp = new THREE.Vector3();
+    this.entities.forEach((ent) => {
+      if (!ent.cfg.effectEnabled || !ent.cfg.visible) return;
+      ent.visual.group.getWorldPosition(tmp);
+      let best: BodyRuntime | null = null;
+      let bestD = Infinity;
+      this.bodies.forEach((b) => {
+        const d = b.rig.group.getWorldPosition(new THREE.Vector3()).distanceTo(tmp) / b.cfg.radius;
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      });
+      const body = best as BodyRuntime | null;
+      if (!body || bestD > 4) return;
+      body.rig.surfaceMesh.updateMatrixWorld();
+      const local = body.rig.surfaceMesh.worldToLocal(tmp.clone());
+      const { lat, lon } = PlanetaryMemory.toLatLon(local);
+      const kind = memoryKindForEffect(ent.cfg.kind === 'drakken' ? getDraxisEntry(ent.cfg.assetId)?.effectProfile?.kind : undefined);
+      body.rig.memory.deposit(lat, lon, kind, dt * 0.04 * ent.cfg.effectIntensity, 0.3);
+    });
   }
 
   /** The Flux Field: stellar outflow, body wells, black-hole infall, Drakken vortices, event fronts. */
@@ -1063,6 +1090,7 @@ export class WorldbuilderScene {
 
     this.syncLightRig(collapsed);
     this.syncEnvironmentField(collapsed);
+    if (!collapsed) this.recordPlanetaryMemory(stepDt);
     this.cameraDirector.update(dt, this.camera, this.controls.target, this.resolveWorldPosition);
     this.controls.update();
     if (this.placementMarker.visible) {

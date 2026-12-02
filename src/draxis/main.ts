@@ -1179,6 +1179,10 @@ class DraxisLabApp {
       }
       this.primaryAnimator.update(dt);
       this.envSystem.field.setTime(this.simClock);
+      const contact = this.selectedEntry.sockets.contact;
+      this.envSystem.setContactPoint(
+        contact ? this.primaryModelRoot.localToWorld(new THREE.Vector3(...contact.position)) : null,
+      );
       this.primaryEffects.update(dt, this.simClock, this.primaryAnimator.state.semantic, this.primaryModelRoot, this.primaryModelRoot.scale.x);
       if (this.mode === 'environment') {
         this.envSystem.update(dt, this.selectedEntry);
