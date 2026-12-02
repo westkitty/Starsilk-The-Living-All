@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { collectArticulationNodes } from '../visual/renderBudget';
 import { updateEmissiveActivity, type EmissiveChannel } from '../visual/materialStandard';
+import { getActiveEnvironmentField } from '../visual/environmentField';
 import { CreatureMotion, cadenceForSize, localBoundingRadius, type MotionProfile } from '../visual/creatureMotion';
 import { DrakkenUnitState } from '../sim/forceComposition';
 import { DrakkenAnimationProfile } from './drakkenRegistry';
@@ -55,6 +56,18 @@ export class DrakkenAnimator {
   private emissiveChannels: EmissiveChannel[] = [];
 
   private motion: CreatureMotion;
+
+  /** The Flux Field pushes trailing parts (springs) in the creature's local frame. */
+  private applyFieldForce(): void {
+    const field = getActiveEnvironmentField();
+    if (!field) {
+      this.motion.externalForce.set(0, 0, 0);
+      return;
+    }
+    const v = field.sample(this.tmpWorldPos, this.motion.externalForce);
+    v.applyQuaternion(this.tmpWorldQuat.clone().invert()).multiplyScalar(0.5);
+    if (v.length() > 1) v.normalize();
+  }
   private readonly tmpWorldPos = new THREE.Vector3();
   private readonly tmpWorldQuat = new THREE.Quaternion();
 
@@ -185,6 +198,7 @@ export class DrakkenAnimator {
       if (parent) {
         parent.getWorldPosition(this.tmpWorldPos);
         parent.getWorldQuaternion(this.tmpWorldQuat);
+        this.applyFieldForce();
         this.motion.observe(this.tmpWorldPos, this.tmpWorldQuat, simDt);
       }
     }

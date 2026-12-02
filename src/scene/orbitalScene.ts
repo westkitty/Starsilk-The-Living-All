@@ -15,6 +15,7 @@ import { createScatteringAtmosphere, setAtmosphereQuality, type ScatteringAtmosp
 const PRIME_SKY = new THREE.Color(0.32, 0.6, 1.0);
 const PRIME_CONVERTED_SKY = new THREE.Color(0.62, 0.95, 0.42);
 import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
+import { EnvironmentField, setActiveEnvironmentField, type FieldSource } from '../visual/environmentField';
 import { applyMaterialStandard, materialFamilyFor } from '../visual/materialStandard';
 import { setDrakkenMaterialHook } from './drakkenMeshes';
 import { getDraxisEntry } from '../draxis/draxisRegistry';
@@ -48,6 +49,7 @@ export class OrbitalScene {
   public readonly lightRig = new StellarLightRig();
   private primeAtmosphere!: ScatteringAtmosphere;
   private readonly events = new SpatialEventBus();
+  public readonly field = new EnvironmentField(303, 0.2, 0.04);
   private readonly trauma = new CameraTrauma(0.35, 0.012, 0.8);
   private lastActiveGroup: number | null = null;
   private lastAnchored = false;
@@ -818,6 +820,15 @@ export class OrbitalScene {
 
     this.events.step(dt);
     this.trauma.step(dt);
+    // The Flux Field: stellar outflow, Prime's well, working vortex Drakken, event fronts.
+    const sources: FieldSource[] = [
+      { kind: 'outflow', position: new THREE.Vector3(), strength: 1.4, radius: 30 },
+      { kind: 'well', position: this.tmpPrimePos.clone(), strength: 0.5, radius: PLANET_RADIUS * 3 },
+      ...this.systemScene.collectVortexSources(engine.campaign),
+    ];
+    this.field.setTime(engine.timeElapsed);
+    this.field.setSourcesWithEvents(sources, this.events);
+    setActiveEnvironmentField(this.field);
     let lead: SpatialEvent | null = null;
     let leadStrength = 0;
     const now = this.events.now();

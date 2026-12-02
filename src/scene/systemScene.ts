@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { createStarsilkRibbon, type StarsilkRibbonRig } from '../livingAll/starsilkRibbon';
 import type { StellarLightRig } from '../visual/lightRig';
 import { createScatteringAtmosphere, type ScatteringAtmosphere } from '../visual/atmosphere';
+import type { FieldSource } from '../visual/environmentField';
+import { getDraxisEntry } from '../draxis/draxisRegistry';
 import { dominantEmissive } from '../visual/renderBudget';
 import {
   DrakkenCampaignState,
@@ -486,6 +488,20 @@ export class SystemScene {
       atm.material.uniforms.uRa.value = (atm.mesh.geometry as THREE.SphereGeometry).parameters.radius * s.x;
       atm.setDensity(campaign.bodies[id].atmosphericMassRatio);
     });
+  }
+
+  /** Vortex-type Drakken stir the Flux Field while they work. */
+  public collectVortexSources(campaign: DrakkenCampaignState): FieldSource[] {
+    const out: FieldSource[] = [];
+    for (const unit of campaign.units) {
+      const handle = this.drakkenHandles.get(unit.id);
+      if (!handle || !handle.group.visible) continue;
+      if (unit.activityState !== 'active' && unit.activityState !== 'transferring') continue;
+      const kind = getDraxisEntry(unit.id)?.effectProfile?.kind;
+      if (kind !== 'barometric_vortex' && kind !== 'orbital_extrusion') continue;
+      out.push({ kind: 'vortex', position: handle.group.getWorldPosition(new THREE.Vector3()), strength: 1.6, radius: 4 });
+    }
+    return out;
   }
 
   /** Working Drakken light their surroundings through the shared rig (Shared Light and Matter). */

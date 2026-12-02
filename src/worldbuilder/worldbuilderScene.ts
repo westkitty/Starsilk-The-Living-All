@@ -33,6 +33,8 @@ import type { AnimationLodTier, EntityAnimatorHandle } from '../cartographer/ent
 import { TouchInteractionEngine } from '../cartographer/touchEngine';
 import { STAR_LIGHT_INTENSITY, StellarLightRig, type StellarSource } from '../visual/lightRig';
 import { setAtmosphereQuality } from '../visual/atmosphere';
+import { EnvironmentField, setActiveEnvironmentField, type FieldSource } from '../visual/environmentField';
+import { getDraxisEntry } from '../draxis/draxisRegistry';
 import { CameraTrauma, SpatialEventBus, releaseTime, type SpatialEvent } from '../visual/eventBus';
 import { updateEmissiveActivity } from '../visual/materialStandard';
 import { bindCanvasInput } from '../cartographer/canvasInputBinding';
@@ -114,6 +116,7 @@ export class WorldbuilderScene {
   private disposeInput: (() => void) | null = null;
   private qualityPixelCap = 2;
   private readonly events = new SpatialEventBus();
+  public readonly field = new EnvironmentField(1, 0.25, 0.05);
   private readonly trauma = new CameraTrauma(0.9, 0.025, 0.7);
   private pendingCollapse: { event: SpatialEvent; onCollapsed?: () => void } | null = null;
   private annotationGroup = new THREE.Group();
@@ -492,6 +495,33 @@ export class WorldbuilderScene {
       });
     }
     this.lightRig.commitEmitters();
+  }
+
+  /** The Flux Field: stellar outflow, body wells, black-hole infall, Drakken vortices, event fronts. */
+  private syncEnvironmentField(collapsed: boolean): void {
+    const tmp = new THREE.Vector3();
+    const sources: FieldSource[] = [];
+    if (!collapsed) {
+      this.stars.forEach((s) => {
+        sources.push({ kind: 'outflow', position: s.rig.group.getWorldPosition(new THREE.Vector3()), strength: 1.4, radius: s.cfg.radius * 1.6 });
+      });
+    }
+    this.blackHoles.forEach((bh) => {
+      sources.push({ kind: 'well', position: bh.group.getWorldPosition(new THREE.Vector3()), strength: 4, radius: 30 });
+    });
+    this.bodies.forEach((b) => {
+      sources.push({ kind: 'well', position: b.rig.group.getWorldPosition(new THREE.Vector3()), strength: 0.35, radius: b.cfg.radius * 3 });
+    });
+    this.entities.forEach((ent) => {
+      if (!ent.cfg.effectEnabled || ent.cfg.kind !== 'drakken') return;
+      const kind = getDraxisEntry(ent.cfg.assetId)?.effectProfile?.kind;
+      if (kind !== 'barometric_vortex' && kind !== 'orbital_extrusion') return;
+      ent.visual.group.getWorldPosition(tmp);
+      sources.push({ kind: 'vortex', position: tmp.clone(), strength: 1.2 * ent.cfg.effectIntensity, radius: 4 * ent.cfg.effectReach * ent.cfg.scale });
+    });
+    this.field.setTime(this.simTime);
+    this.field.setSourcesWithEvents(sources, this.events);
+    setActiveEnvironmentField(this.field);
   }
 
   /** Rebuilds the reflection environment from the real stars when they change. */
@@ -1027,6 +1057,7 @@ export class WorldbuilderScene {
     });
 
     this.syncLightRig(collapsed);
+    this.syncEnvironmentField(collapsed);
     this.cameraDirector.update(dt, this.camera, this.controls.target, this.resolveWorldPosition);
     this.controls.update();
     if (this.placementMarker.visible) {
