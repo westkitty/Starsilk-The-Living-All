@@ -50,8 +50,9 @@ import {
   type DraxisReviewStatus,
   type DraxisScenePreset,
 } from './draxisPresetsAndReview';
+import { AnatomyTheaterUi } from './theater/anatomyTheaterUi';
 
-type LabMode = 'inspect' | 'environment' | 'compare' | 'sandbox';
+type LabMode = 'inspect' | 'environment' | 'compare' | 'theater' | 'sandbox';
 
 interface SandboxItem {
   uid: string;
@@ -183,6 +184,9 @@ class DraxisLabApp {
   private fps = 60;
   private loadToken = 0;
 
+  // Comparative Anatomy Theater (owns its own renderer only while active)
+  private theater: AnatomyTheaterUi | null = null;
+
   constructor(rootEl: HTMLElement) {
     this.rootEl = rootEl;
 
@@ -260,6 +264,7 @@ class DraxisLabApp {
             <button class="mode-btn active" data-mode="inspect" type="button">Inspect</button>
             <button class="mode-btn" data-mode="environment" type="button">Environment Lab</button>
             <button class="mode-btn" data-mode="compare" type="button">Compare</button>
+            <button class="mode-btn" data-mode="theater" type="button">Anatomy Theater</button>
             <button class="mode-btn" data-mode="sandbox" type="button">Multi-Drakken Sandbox</button>
             <a class="dx-btn" href="./index.html" style="text-decoration:none;">&larr; Fallenstar Simulator</a>
           </div>
@@ -309,6 +314,7 @@ class DraxisLabApp {
               <div id="dx-cmp-left" class="dx-canvas-wrap"></div>
               <div id="dx-cmp-right" class="dx-canvas-wrap"></div>
             </div>
+            <div id="dx-theater-wrap" class="dx-theater" style="display:none;"></div>
           </main>
 
           <aside id="dx-inspector" class="dx-inspector"></aside>
@@ -367,7 +373,10 @@ class DraxisLabApp {
   }
 
   private bindEvents(): void {
-    window.addEventListener('resize', () => this.resizeViewports());
+    window.addEventListener('resize', () => {
+      this.resizeViewports();
+      this.theater?.resize();
+    });
 
     this.rootEl.querySelectorAll('.mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -395,6 +404,10 @@ class DraxisLabApp {
 
     window.addEventListener('keydown', (e) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return;
+      if (this.mode === 'theater' && this.theater?.handleKey(e.key)) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === ' ') {
         e.preventDefault();
         this.primaryAnimator.setPlaying(!this.primaryAnimator.state.playing);
@@ -416,8 +429,20 @@ class DraxisLabApp {
 
     const singleWrap = this.rootEl.querySelector('#dx-single-wrap') as HTMLElement;
     const cmpWrap = this.rootEl.querySelector('#dx-compare-wrap') as HTMLElement;
+    const theaterWrap = this.rootEl.querySelector('#dx-theater-wrap') as HTMLElement;
 
-    if (mode === 'compare') {
+    if (mode !== 'theater' && this.theater?.isActive) {
+      // Leaving the theater releases its models, overlays, renderer and WebGL context.
+      this.theater.deactivate();
+      theaterWrap.style.display = 'none';
+    }
+
+    if (mode === 'theater') {
+      singleWrap.style.display = 'none';
+      cmpWrap.style.display = 'none';
+      theaterWrap.style.display = 'grid';
+      this.ensureTheater(theaterWrap).activate();
+    } else if (mode === 'compare') {
       singleWrap.style.display = 'none';
       cmpWrap.style.display = 'grid';
       this.mountCompareViewport();
@@ -490,7 +515,10 @@ class DraxisLabApp {
     listEl.querySelectorAll('.dx-item').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = (btn as HTMLElement).dataset.id!;
-        if (this.mode === 'compare') {
+        if (this.mode === 'theater') {
+          const entry = getDraxisEntry(id);
+          if (entry) this.theater?.loadIntoActiveSlot(entry);
+        } else if (this.mode === 'compare') {
           const entry = getDraxisEntry(id);
           if (entry) {
             this.compareEntry = entry;
@@ -756,8 +784,29 @@ class DraxisLabApp {
     });
   }
 
+  private ensureTheater(container: HTMLElement): AnatomyTheaterUi {
+    if (!this.theater) {
+      this.theater = new AnatomyTheaterUi(
+        container,
+        {
+          loadGltf: (url) => loader.loadAsync(url),
+          prepareMaterials: (root, entry) => this.prepareMaterials(root, entry),
+        },
+        [this.selectedEntry.id, this.compareEntry.id],
+      );
+      this.theater.onInspectorInvalidated = () => {
+        if (this.mode === 'theater') this.renderInspector();
+      };
+    }
+    return this.theater;
+  }
+
   private renderInspector(): void {
     const el = this.rootEl.querySelector('#dx-inspector') as HTMLElement;
+    if (this.mode === 'theater' && this.theater?.isActive) {
+      this.theater.renderInspector(el);
+      return;
+    }
     const e = this.selectedEntry;
     const variants = getVariantsForCode(e.code);
     const rev = this.reviewMap[e.id] || { modelId: e.id, status: 'unreviewed' as DraxisReviewStatus, note: '', updatedAt: '' };
@@ -1199,7 +1248,13 @@ class DraxisLabApp {
 
     this.controls.update();
 
-    if (this.mode !== 'sandbox' && this.primaryModelRoot) {
+    if (this.mode === 'theater') {
+      // The theater renders through its own renderer; the primary viewport is hidden and idle.
+      this.theater?.update(dt);
+      this.theater?.render();
+    }
+
+    if (this.mode !== 'sandbox' && this.mode !== 'theater' && this.primaryModelRoot) {
       if (this.turntable) {
         this.primaryContainer.rotation.y += dt * this.turntableSpeed;
       }
@@ -1229,7 +1284,7 @@ class DraxisLabApp {
       this.envSystem.update(dt);
     }
 
-    this.renderer.render(this.scene, this.activeCam);
+    if (this.mode !== 'theater') this.renderer.render(this.scene, this.activeCam);
 
     if (this.mode === 'compare' && this.compareRenderer) {
       if (this.compareSynced && this.compareControls) {
@@ -1263,7 +1318,9 @@ class DraxisLabApp {
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
       savedPresetsCount: loadSavedPresets().length,
+      theater: this.theater ? this.theater.debugSnapshot() : { active: false, renderer: false },
     };
+    (window as unknown as Record<string, unknown>).__DRAXIS_THEATER__ = this.theater?.engineForAutomation ?? null;
   };
 }
 

@@ -315,3 +315,123 @@ html, body, #draxis-app {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ---------------------------------------------------------------- Comparative Anatomy Theater */
+.dx-theater {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.dx-theater-toolbar,
+.dx-theater-playbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  padding: 6px 10px;
+  background: #0a0e16;
+  border-bottom: 1px solid var(--panel-border);
+}
+.dx-theater-playbar {
+  border-top: 1px solid var(--panel-border);
+  border-bottom: none;
+}
+.dx-th-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.dx-th-group .dx-select { width: auto; }
+.dx-th-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+.dx-theater-stage {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+.dx-theater-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.dx-theater-labels {
+  position: absolute;
+  inset: 0 0 auto 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  pointer-events: none;
+}
+.dx-th-half {
+  margin: 8px;
+  padding: 5px 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  background: rgba(7, 10, 16, 0.78);
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+  justify-self: start;
+  max-width: calc(100% - 16px);
+}
+.dx-theater-stage::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: #334155;
+  pointer-events: none;
+}
+.dx-th-banner {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  padding: 5px 8px;
+  font-size: 11px;
+  background: rgba(7, 10, 16, 0.82);
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+  pointer-events: none;
+}
+.dx-th-mode { font-weight: 700; letter-spacing: 0.04em; }
+.dx-th-mode.canonical { color: var(--ok); }
+.dx-th-mode.normalized { color: var(--warn); }
+.dx-th-unavail { color: #fca5a5; font-size: 11px; line-height: 1.35; }
+.dx-th-note { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.dx-th-play-note { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+.dx-th-sub {
+  margin-top: 6px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+.dx-th-card .dx-kv span:last-child { text-align: right; overflow-wrap: anywhere; }
+.dx-th-comp-list,
+.dx-th-track-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 160px;
+  overflow: auto;
+}
+.dx-th-comp {
+  background: #111827;
+  color: var(--text);
+  border: 1px solid #263244;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-family: var(--mono);
+  cursor: pointer;
+}
+.dx-th-comp.active { border-color: #f43f5e; color: #fecdd3; }
+.dx-th-track { font-size: 10px; font-family: var(--mono); display: flex; gap: 3px; align-items: center; }
+.dx-theater-playbar .dx-select { width: auto; }
+.dx-th-scrub { flex: 0 1 220px; }
